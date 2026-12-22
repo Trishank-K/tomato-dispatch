@@ -1,0 +1,14 @@
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Run python -m scripts.configure first}
+      ENABLE_EVAL: ${ENABLE_EVAL:-false}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?Set WEBHOOK_SECRET}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - tomato:/data
+volumes:
+  tomato:

@@ -1,0 +1,123 @@
+import logging
+import sqlite3
+import threading
+import time
+from contextlib import asynccontextmanager
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+
+from . import dispatch, orders, support, tracking
+from .db import initialize, transaction
+from .models import Actors, Failure, Seed
+from .security import Problem, actor, enabled, key, limits, require, webhook_key
+
+load_dotenv()
+log = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    key()
+    webhook_key()
+    initialize()
+    stop = threading.Event()
+    worker = threading.Thread(
+        target=dispatch.work, args=(stop,), daemon=True, name="dispatch"
+    )
+    app.state.worker = worker
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.join(timeout=12)
+
+
+app = FastAPI(
+    title="Tomato Dispatch",
+    version="1.0.0",
+    lifespan=lifespan,
+    description="Payments, restaurant workflow, asynchronous rider dispatch and live delivery tracking. All amounts in integer minor units.",
+    responses={s: {"model": Failure} for s in (401, 403, 404, 409, 422, 429, 503)},
+)
+
+
+def failure(status, code, message):
+    return JSONResponse(
+        {"error": {"code": code, "message": message}},
+        status_code=status,
+        headers={"Retry-After": "1"} if status in (429, 503) else None,
+    )
+
+
+@app.exception_handler(Problem)
+async def problem(request, exc):
+    return failure(exc.status, exc.code, exc.message)
+
+
+@app.exception_handler(RequestValidationError)
+async def bad_input(request, exc):
+    error = exc.errors()[0]
+    return failure(
+        422, "INVALID_INPUT", ".".join(map(str, error["loc"])) + " " + error["msg"]
+    )
+
+
+@app.exception_handler(HTTPException)
+async def http_error(request, exc):
+    return failure(exc.status_code, "HTTP_ERROR", str(exc.detail))
+
+
+@app.exception_handler(Exception)
+async def unexpected(request, exc):
+    log.exception("Unhandled API failure")
+    return failure(500, "INTERNAL", "Unexpected server error")
+
+
+@app.exception_handler(sqlite3.OperationalError)
+async def unavailable(request, exc):
+    log.exception("Database failure")
+    return failure(503, "UNAVAILABLE", "Database temporarily unavailable")
+
+
+@app.get("/health", tags=["Operations"])
+def health():
+    with transaction(False) as db:
+        due = db.execute("SELECT min(due) FROM jobs").fetchone()[0]
+    require(app.state.worker.is_alive(), 503, "WORKER_DOWN", "Dispatch stopped")
+    require(
+        due is None or time.time() - due < 30,
+        503,
+        "WORKER_LAG",
+        "Oldest dispatch job is over 30 seconds late",
+    )
+    return {"ok": True, "next_job_at": due}
+
+
+@app.post("/api/eval/actors", tags=["Evaluation"], response_model=Actors)
+def seed(body: Seed, request: Request):
+    """Enabled only with ENABLE_EVAL=true. Riders start with a fix at near."""
+    require(enabled(), 404, "NOT_FOUND", "Evaluation is disabled")
+    limits.check("eval", request.client.host if request.client else "local", 30, 0.5)
+    with transaction() as db:
+        return {
+            role + "s": [
+                actor(
+                    db,
+                    role,
+                    body.near.lat,
+                    body.near.lng,
+                    body.rider_capacity if role == "rider" else 0,
+                )
+                for _ in range(getattr(body, role + "s"))
+            ]
+            for role in ("rider", "restaurant", "customer")
+        }
+
+
+for module in (orders, tracking, support):
+    app.include_router(module.router, prefix="/api")
