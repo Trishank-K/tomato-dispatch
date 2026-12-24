@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import json
 import re
 import time
 from typing import Annotated
@@ -7,18 +8,28 @@ from typing import Annotated
 from fastapi import APIRouter, Header, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from .db import OFFER_TTL, OFFLINE, ping, transaction, uid
+from .db import OFFER_TTL, OFFLINE, changed, ping, transaction, uid
 from .models import (
     Change,
     Create,
     LocationReceipt,
+    Menu,
     Offers,
     OrderView,
     Payment,
     PaymentReceipt,
     Point,
+    TimedOffers,
 )
-from .security import User, authorize, limits, require, webhook_key
+from .security import (
+    User,
+    authenticated,
+    authorize,
+    enabled,
+    limits,
+    require,
+    webhook_key,
+)
 
 router = APIRouter()
 
@@ -28,6 +39,13 @@ def lookup(db, oid, user=None):
     require(order, 404, "NOT_FOUND", "Order not found")
     if user and user["role"] != "admin":
         role = user["role"]
+        if role == "rider":
+            require(
+                order["status"] in ("READY", "PICKED_UP"),
+                403,
+                "FORBIDDEN",
+                "Delivery access ended",
+            )
         require(
             role in ("restaurant", "customer", "rider") and user["sub"] == order[role],
             403,
@@ -49,7 +67,56 @@ def view(o):
         "created_at": o["created"],
         "updated_at": o["changed"],
         "assigned_at": o["assigned"],
+        "items": json.loads(o["priced_items"] or "[]"),
     }
+
+
+@router.put("/restaurants/{id}/menu", tags=["Orders"], response_model=Menu)
+def replace_menu(id: str, body: Menu, user: User):
+    """Replace the authenticated restaurant's price list in minor units."""
+    authorize(user, "restaurant", id)
+    with authenticated(user, write=True) as db:
+        db.execute("DELETE FROM menu WHERE restaurant=?", (id,))
+        db.executemany(
+            "INSERT INTO menu VALUES(?,?,?)",
+            ((id, item, price) for item, price in body.prices.items()),
+        )
+    return body
+
+
+@router.get("/restaurants/{id}/menu", tags=["Orders"], response_model=Menu)
+def menu(id: str, user: User):
+    with authenticated(user) as db:
+        prices = dict(
+            db.execute("SELECT name,price FROM menu WHERE restaurant=?", (id,))
+        )
+        require(prices, 404, "NOT_FOUND", "No published menu")
+        return {"prices": prices}
+
+
+def price_order(db, body, allow_quote):
+    prices = dict(
+        db.execute(
+            "SELECT name,price FROM menu WHERE restaurant=?", (body.restaurant_id,)
+        )
+    )
+    quoted = allow_quote and not prices
+    require(
+        quoted or (prices and body.items),
+        422,
+        "MENU_REQUIRED",
+        "Order from the restaurant's published menu",
+    )
+    items = []
+    for item in body.items:
+        price = item.price if quoted else prices.get(item.name)
+        require(price, 422, "UNKNOWN_ITEM", "Missing price or unknown menu item")
+        require(item.price in (None, price), 409, "PRICE_CHANGED", "Refresh the menu")
+        items.append({**item.model_dump(), "price": price})
+    total = sum(i["quantity"] * i["price"] for i in items) if items else body.total
+    require(total and 0 < total <= 10**10, 422, "INVALID_INPUT", "Invalid total")
+    require(body.total in (None, total), 409, "PRICE_CHANGED", "Refresh the menu")
+    return total, json.dumps(items)
 
 
 @router.post(
@@ -68,10 +135,10 @@ def create_order(
         Header(alias="Idempotency-Key", min_length=1, max_length=128, pattern=r"^\S+$"),
     ],
 ):
-    """Quote in integer minor units. Identical retries return the current order."""
+    """Submit menu items. Only menu-less evaluation actors can submit a mock total."""
     authorize(user, "customer")
     payload = body.model_dump_json()
-    with transaction() as db:
+    with authenticated(user, write=True) as db:
         existing = db.execute(
             "SELECT * FROM orders WHERE customer=? AND idem=?", (user["sub"], key)
         ).fetchone()
@@ -85,7 +152,7 @@ def create_order(
             response.status_code = 200
             return view(existing)
         restaurant = db.execute(
-            "SELECT 1 FROM actors WHERE id=? AND role='restaurant'",
+            "SELECT evaluation FROM actors WHERE id=? AND role='restaurant' AND disabled=0",
             (body.restaurant_id,),
         ).fetchone()
         require(restaurant, 404, "NOT_FOUND", "Unknown restaurant")
@@ -93,23 +160,27 @@ def create_order(
             "SELECT * FROM actors WHERE id=? AND role='customer'", (user["sub"],)
         ).fetchone()
         require(customer, 401, "UNAUTHORIZED", "Unknown customer")
+        total, items = price_order(
+            db, body, enabled() and restaurant["evaluation"] and customer["evaluation"]
+        )
         point = body.dropoff or Point(lat=customer["lat"], lng=customer["lng"])
         oid = uid()
         now = time.time()
         db.execute(
-            """INSERT INTO orders(id,customer,restaurant,idem,payload,total,lat,lng,status,created,changed)
-            VALUES(?,?,?,?,?,?,?,?,'PLACED',?,?)""",
+            """INSERT INTO orders(id,customer,restaurant,idem,payload,total,lat,lng,status,created,changed,priced_items)
+            VALUES(?,?,?,?,?,?,?,?,'PLACED',?,?,?)""",
             (
                 oid,
                 user["sub"],
                 body.restaurant_id,
                 key,
                 payload,
-                body.total,
+                total,
                 point.lat,
                 point.lng,
                 now,
                 now,
+                items,
             ),
         )
         return view(lookup(db, oid))
@@ -117,7 +188,7 @@ def create_order(
 
 @router.get("/orders/{id}", tags=["Orders"], response_model=OrderView)
 def get_order(id: str, user: User):
-    with transaction(False) as db:
+    with authenticated(user) as db:
         return view(lookup(db, id, user))
 
 
@@ -134,7 +205,7 @@ def transition(id: str, body: Change, user: User):
     """Restaurant accepts paid orders and marks READY. Assigned rider picks up and delivers.
     Customer can cancel PLACED. Restaurant or admin can cancel through READY."""
     target = body.status
-    with transaction() as db:
+    with authenticated(user, write=True) as db:
         o = lookup(db, id, user)
         current = o["status"]
         if target == "CANCELLED":
@@ -156,6 +227,7 @@ def transition(id: str, body: Change, user: User):
                 "Cancellation window closed",
             )
             db.execute("DELETE FROM jobs WHERE order_id=?", (id,))
+            db.execute("DELETE FROM dead_letters WHERE order_id=?", (id,))
             db.execute(
                 "UPDATE offers SET state='CLOSED' WHERE order_id=? AND state IN ('PENDING','ASSIGNED')",
                 (id,),
@@ -173,7 +245,9 @@ def transition(id: str, body: Change, user: User):
             else:
                 authorize(user, "rider", o["rider"])
             if target == "READY":
-                db.execute("INSERT INTO jobs VALUES(?,?)", (id, time.time()))
+                db.execute(
+                    "INSERT INTO jobs(order_id,due) VALUES(?,?)", (id, time.time())
+                )
             if target == "DELIVERED":
                 db.execute(
                     "UPDATE offers SET state='CLOSED' WHERE order_id=? AND state='ASSIGNED'",
@@ -182,6 +256,7 @@ def transition(id: str, body: Change, user: User):
         db.execute(
             "UPDATE orders SET status=?,changed=? WHERE id=?", (target, time.time(), id)
         )
+        changed(id, o["rider"])
         return view(lookup(db, id))
 
 
@@ -217,6 +292,7 @@ def record_payment(event, stamp):
         )
         db.execute("INSERT INTO payments VALUES(?,?,?)", (event.id, o["id"], now))
         db.execute("UPDATE orders SET paid=? WHERE id=?", (now, o["id"]))
+        changed(o["id"])
         return {"received": True}
 
 
@@ -224,7 +300,7 @@ def record_payment(event, stamp):
 async def payment(
     request: Request,
     event: Payment,
-    signature: Annotated[str | None, Header(alias="X-Signature")] = None,
+    signature: Annotated[str, Header(alias="X-Signature")],
 ):
     """HMAC-SHA256 over timestamp + '.' + exact request bytes. Replays return 409."""
     match = re.fullmatch(r"t=([0-9]{1,12}),\s*v1=([a-fA-F0-9]{64})", signature or "")
@@ -246,17 +322,20 @@ async def payment(
 def location(id: str, body: Point, user: User):
     authorize(user, "rider", id)
     limits.check("location", id, 20, 3)
-    with transaction() as db:
+    with authenticated(user, write=True) as db:
         return {"seen_at": ping(db, id, body.lat, body.lng)}
 
 
-@router.get("/riders/{id}/offers", tags=["Riders"], response_model=Offers)
-def offers(id: str, user: User):
+@router.get("/riders/{id}/offers", tags=["Riders"], response_model=Offers | TimedOffers)
+def offers(id: str, user: User, timing: bool = False):
+    """Exact evaluator shape by default. Opt into timestamps with timing=true."""
     authorize(user, "rider", id)
-    with transaction(False) as db:
+    with authenticated(user) as db:
         return {
             "offers": [
                 dict(r)
+                if timing
+                else {"offer_id": r["offer_id"], "order_id": r["order_id"]}
                 for r in db.execute(
                     """SELECT id offer_id,order_id,expires-? offered_at,expires expires_at
             FROM offers WHERE rider=? AND state='PENDING' AND expires>? ORDER BY expires""",
@@ -272,7 +351,7 @@ def offers(id: str, user: User):
 def accept(id: str, offerId: str, user: User):
     """Claim the reserved slot before the 30s deadline. An expired claim returns 409."""
     authorize(user, "rider", id)
-    with transaction() as db:
+    with authenticated(user, write=True) as db:
         now = time.time()
         offer = db.execute(
             "SELECT * FROM offers WHERE id=? AND rider=?", (offerId, id)
@@ -302,4 +381,5 @@ def accept(id: str, offerId: str, user: User):
             updated.rowcount == 1, 409, "OFFER_CLOSED", "Order is no longer available"
         )
         db.execute("DELETE FROM jobs WHERE order_id=?", (oid,))
+        changed(oid, id)
         return view(lookup(db, oid))

@@ -1,70 +1,20 @@
 import asyncio
-import itertools
 import json
-import math
 import time
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from . import live
 from .db import OFFLINE, transaction
-from .dispatch import distance
-from .models import Route
+from .models import Route, StreamEvent
 from .orders import lookup
-from .security import User, authorize, require
+from .routing import plan
+from .security import User, authenticated, authorize, require, valid
 
 router = APIRouter()
 END = {"CANCELLED", "DELIVERED"}
-
-
-def plan(db, rider, fix):
-    """Shortest feasible sequence for up to two orders. Pickups precede their drops."""
-    stops = []
-    for o in db.execute(
-        """SELECT o.id,o.status,o.lat,o.lng,a.lat x,a.lng y
-        FROM orders o JOIN actors a ON a.id=o.restaurant
-        WHERE rider=? AND status IN ('READY','PICKED_UP') ORDER BY o.assigned,o.id""",
-        (rider,),
-    ):
-        if o["status"] == "READY":
-            stops.append((o["id"], "pickup", o["x"], o["y"]))
-        stops.append((o["id"], "dropoff", o["lat"], o["lng"]))
-
-    def priced(sequence):
-        lat, lng = fix["lat"], fix["lng"]
-        seconds = 0
-        result = []
-        for oid, action, x, y in sequence:
-            # 22 km/h, 25% road detour, 45s service time per stop
-            seconds += distance(lat, lng, x, y) * 1.25 * 3600 / 22 + 45
-            result.append(
-                {
-                    "order_id": oid,
-                    "action": action,
-                    "lat": x,
-                    "lng": y,
-                    "eta_seconds": math.ceil(seconds),
-                }
-            )
-            lat, lng = x, y
-        return seconds, result
-
-    if len(stops) > 4:
-        return priced(stops)[1]
-
-    def legal(seq):
-        pickup = {
-            oid: i for i, (oid, action, *_) in enumerate(seq) if action == "pickup"
-        }
-        return all(
-            pickup.get(oid, -1) < i
-            for i, (oid, action, *_) in enumerate(seq)
-            if action == "dropoff"
-        )
-
-    sequences = filter(legal, itertools.permutations(stops))
-    return min(map(priced, sequences), key=lambda pair: pair[0])[1]
 
 
 def snapshot(db, o, now):
@@ -99,7 +49,7 @@ def snapshot(db, o, now):
 def route(id: str, user: User):
     """Ordered pickup and drop-off waypoints with cumulative travel estimates."""
     authorize(user, "rider", id)
-    with transaction(False) as db:
+    with authenticated(user) as db:
         fix = db.execute("SELECT * FROM fixes WHERE rider=?", (id,)).fetchone()
         require(
             fix and time.time() - fix["seen"] < OFFLINE,
@@ -121,20 +71,20 @@ def owned(db, id, user):
     return order
 
 
-def read_tracking(id, user, cursor):
+def read_tracking(id):
     with transaction(False) as db:
-        current = snapshot(db, owned(db, id, user), time.time())
-        latest = (
-            db.execute(
-                "SELECT max(seq) FROM events WHERE order_id=?", (id,)
-            ).fetchone()[0]
-            or 0
-        )
+        current = snapshot(db, lookup(db, id), time.time())
+        event = db.execute(
+            "SELECT seq,occurred_at FROM events WHERE order_id=? ORDER BY seq DESC LIMIT 1",
+            (id,),
+        ).fetchone()
+        latest = event["seq"] if event else 0
+        current["occurred_at"] = event["occurred_at"] if event else None
         missed = []
-        if cursor is not None and cursor < latest:
+        if latest:
             rows = db.execute(
-                """SELECT * FROM events WHERE order_id=? AND seq>? AND seq<? ORDER BY seq""",
-                (id, cursor, latest),
+                """SELECT * FROM events WHERE order_id=? AND seq<? ORDER BY seq""",
+                (id, latest),
             )
             for row in rows:
                 missed.append(
@@ -149,6 +99,7 @@ def read_tracking(id, user, cursor):
                             "location": None,
                             "eta_seconds": None,
                             "replay": True,
+                            "occurred_at": row["occurred_at"],
                         },
                     )
                 )
@@ -161,7 +112,15 @@ def read_tracking(id, user, cursor):
     response_class=StreamingResponse,
     responses={
         200: {
-            "content": {"text/event-stream": {}},
+            "content": {
+                "text/event-stream": {
+                    "schema": {"type": "string"},
+                    "x-sse-data-schema": StreamEvent.model_json_schema(
+                        ref_template="#/components/schemas/{model}"
+                    ),
+                    "example": 'id: 4\ndata: {"order_id":"abc","status":"READY","paid":true,"rider_id":null,"location":null,"online":null,"eta_seconds":null}\n\n',
+                }
+            },
             "description": "Full snapshots on connect and on change",
         }
     },
@@ -169,39 +128,50 @@ def read_tracking(id, user, cursor):
 async def track(
     id: str,
     user: User,
-    request: Request,
     last_event_id: int | None = Header(None, ge=0, le=2**63 - 1),
 ):
-    """SSE. Last-Event-ID replays missed workflow events before the live snapshot.
-    Position updates reuse the workflow ID. Closes on terminal status."""
-    first = await run_in_threadpool(read_tracking, id, user, last_event_id)
+    """SSE. Each data line carries an order snapshot. Last-Event-ID replays missed
+    workflow events with replay=true and no historical coordinates before current data.
+    Position updates reuse the workflow ID. Closes on terminal status or session expiry."""
+
+    def permitted():
+        with transaction(False) as db:
+            owned(db, id, user)
+            return valid(db, user)
+
+    require(await run_in_threadpool(permitted), 401, "UNAUTHORIZED", "Token revoked")
+    channel = live.subscribe(id, user["sub"])
 
     def frame(seq, data):
         return f"id: {seq}\ndata: " + json.dumps(data, separators=(",", ":")) + "\n\n"
 
     async def stream():
-        missed, seq, current = first
         last = None
+        cursor = last_event_id
         sent = 0
         while time.time() < user["exp"]:
-            for number, event in missed:
-                yield frame(number, event)
-            if current != last or missed:
+            (history, seq, current), watch, delay = await channel.read(read_tracking)
+            if not await run_in_threadpool(permitted):
+                return
+            if cursor is not None:
+                for number, event in history:
+                    if number > cursor:
+                        yield frame(number, event)
+            if current != last or seq != cursor:
                 yield frame(seq, current)
                 last = current
                 sent = time.monotonic()
             elif time.monotonic() - sent >= 10:
                 yield ": keepalive\n\n"
                 sent = time.monotonic()
+            cursor = seq
             if current["status"] in END:
                 return
-            await asyncio.sleep(0.5)
-            if await request.is_disconnected():
-                return
-            missed, seq, current = await run_in_threadpool(read_tracking, id, user, seq)
+            try:
+                await asyncio.wait_for(
+                    watch.wait(), timeout=min(delay, max(0, user["exp"] - time.time()))
+                )
+            except TimeoutError:
+                pass
 
-    return StreamingResponse(
-        stream(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
-    )
+    return live.Stream(stream(), channel, user["sub"])

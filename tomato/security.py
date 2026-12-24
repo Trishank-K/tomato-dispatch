@@ -1,13 +1,15 @@
 import os
 import threading
 import time
+from contextlib import contextmanager
 from typing import Annotated
 
 import jwt
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from .db import ping, uid
+from .db import changed, ping, transaction, uid
+from .models import Point
 
 
 class Problem(Exception):
@@ -38,14 +40,29 @@ def webhook_key():
     return secret.encode()
 
 
-def actor(db, role, lat, lng, capacity=0):
+def actor(db, role, lat, lng, capacity=0, *, evaluation=False):
+    Point(lat=lat, lng=lng)
     sub = uid()
-    db.execute("INSERT INTO actors VALUES (?,?,?,?,?)", (sub, role, capacity, lat, lng))
+    db.execute(
+        "INSERT INTO actors(id,role,capacity,lat,lng,evaluation) VALUES (?,?,?,?,?,?)",
+        (sub, role, capacity, lat, lng, evaluation),
+    )
     if role == "rider":
         ping(db, sub, lat, lng)
+    return issue(sub, role, capacity, 0)
+
+
+def issue(sub, role, capacity, generation):
     now = int(time.time())
     token = jwt.encode(
-        {"sub": sub, "role": role, "iat": now, "exp": now + 86400, "iss": "tomato"},
+        {
+            "sub": sub,
+            "role": role,
+            "iat": now,
+            "exp": now + 86400,
+            "iss": "tomato",
+            "ver": generation,
+        },
         key(),
         algorithm="HS256",
     )
@@ -53,6 +70,29 @@ def actor(db, role, lat, lng, capacity=0):
     if capacity:
         result["capacity"] = capacity
     return result
+
+
+def valid(db, user):
+    return (
+        db.execute(
+            "SELECT 1 FROM actors WHERE id=? AND role=? AND generation=? AND disabled=0",
+            (user["sub"], user["role"], user.get("ver", 0)),
+        ).fetchone()
+        is not None
+    )
+
+
+def rotate(db, sub, *, revoke=False):
+    row = db.execute(
+        """UPDATE actors SET generation=generation+1,disabled=? WHERE id=?
+        RETURNING role,capacity,generation""",
+        (revoke, sub),
+    ).fetchone()
+    require(row, 404, "NOT_FOUND", "Unknown actor")
+    changed(sub)
+    if revoke:
+        return {"revoked": sub}
+    return issue(sub, *row)
 
 
 class Limiter:
@@ -100,6 +140,19 @@ async def authenticate(
     return claims
 
 
+@contextmanager
+def authenticated(user, write=False):
+    """Recheck account status inside the same transaction as the protected action."""
+    with transaction(write) as db:
+        require(
+            valid(db, user) and user["exp"] > time.time(),
+            401,
+            "UNAUTHORIZED",
+            "Token is no longer active",
+        )
+        yield db
+
+
 User = Annotated[dict, Depends(authenticate)]
 
 
@@ -117,16 +170,33 @@ if __name__ == "__main__":
 
     from dotenv import load_dotenv
 
-    from .db import initialize, transaction
+    from .db import initialize
 
     load_dotenv()
     parser = argparse.ArgumentParser(description="Issue one actor token to stdout")
-    parser.add_argument("role", choices=["admin", "restaurant", "customer", "rider"])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "role", nargs="?", choices=["admin", "restaurant", "customer", "rider"]
+    )
+    mode.add_argument(
+        "--renew",
+        metavar="ACTOR_ID",
+        help="Reissue for an existing actor, restoring access",
+    )
+    mode.add_argument(
+        "--revoke",
+        metavar="ACTOR_ID",
+        help="Disable an actor and invalidate prior tokens",
+    )
     parser.add_argument("--lat", type=float, default=12.9716)
     parser.add_argument("--lng", type=float, default=77.5946)
     args = parser.parse_args()
     initialize()
     with transaction() as db:
-        print(
-            actor(db, args.role, args.lat, args.lng, 1 if args.role == "rider" else 0)
-        )
+        if args.role:
+            result = actor(
+                db, args.role, args.lat, args.lng, 1 if args.role == "rider" else 0
+            )
+        else:
+            result = rotate(db, args.renew or args.revoke, revoke=bool(args.revoke))
+    print(result)

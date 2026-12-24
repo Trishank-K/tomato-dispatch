@@ -1,7 +1,7 @@
 *
 !tomato/
 !tomato/*.py
-!tomato/schema.sql
+!tomato/*.sql
 !pyproject.toml
 !uv.lock
 **/__pycache__

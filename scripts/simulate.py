@@ -29,7 +29,7 @@ def signed(body, secret=TEST_SECRET, stamp=None):
     return {"X-Signature": f"t={stamp},v1={digest}", "Content-Type": "application/json"}
 
 
-async def simulate(api, n, nr, duration):
+async def simulate(api, n, nr, duration, capacity, hold):
     start = time.monotonic()
 
     def elapsed():
@@ -58,7 +58,7 @@ async def simulate(api, n, nr, duration):
             "customers": n,
             "restaurants": 10,
             "near": near,
-            "rider_capacity": 2,
+            "rider_capacity": capacity,
         },
     )
     riders, shops, buyers = actors["riders"], actors["restaurants"], actors["customers"]
@@ -119,17 +119,24 @@ async def simulate(api, n, nr, duration):
         await post("/api/riders/" + r["id"] + "/location", json=pos, headers=auth(r))
         pings += 1
 
+    done = asyncio.Event()
+
+    async def heartbeat(i, r):
+        next_ping = elapsed() + 5
+        while not done.is_set():
+            try:
+                await asyncio.wait_for(done.wait(), max(0, next_ping - elapsed()))
+            except TimeoutError:
+                await move(i, r)
+                next_ping += 5
+
     async def ride(i, r):
         nonlocal peak
         rid = r["id"]
         path = "/api/riders/" + rid + "/offers"
-        next_ping = elapsed() + 5
         await asyncio.sleep(i / nr)
         while len(delivered) < n:
-            if elapsed() >= next_ping:
-                await move(i, r)
-                next_ping += 5
-            offers = (await get(path, r))["offers"]
+            offers = (await get(path + "?timing=true", r))["offers"]
             assert len(offers) + len(active[rid]) <= r["capacity"], (
                 "reservation overflow"
             )
@@ -150,17 +157,20 @@ async def simulate(api, n, nr, duration):
                 assert len(active[rid]) <= r["capacity"], "capacity overflow"
                 await status(oid, r, "PICKED_UP")
             if active[rid]:
-                await asyncio.sleep(1)
+                await asyncio.sleep(hold)
                 for oid in list(active[rid]):
                     await status(oid, r, "DELIVERED")
                     active[rid].remove(oid)
                     delivered.add(oid)
+                    if len(delivered) == n:
+                        done.set()
             await asyncio.sleep(0.4)
 
     await asyncio.gather(*(move(i, r) for i, r in enumerate(riders)))
     async with asyncio.TaskGroup() as group:
         for i, r in enumerate(riders):
             group.create_task(ride(i, r))
+            group.create_task(heartbeat(i, r))
         for i in range(n):
             group.create_task(checkout(i))
 
@@ -200,7 +210,10 @@ async def run(url, args):
         connector=aiohttp.TCPConnector(limit=24),
     ) as api:
         await asyncio.wait_for(
-            simulate(api, args.orders, args.riders, args.duration), timeout=args.timeout
+            simulate(
+                api, args.orders, args.riders, args.duration, args.capacity, args.hold
+            ),
+            timeout=args.timeout,
         )
 
 
@@ -214,6 +227,13 @@ if __name__ == "__main__":
     parser.add_argument("--orders", type=int, default=200)
     parser.add_argument("--riders", type=int, default=100)
     parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument("--capacity", type=int, choices=range(1, 11), default=2)
+    parser.add_argument(
+        "--hold",
+        type=float,
+        default=1,
+        help="Seconds in transit per simulated delivery batch",
+    )
     parser.add_argument(
         "--duration",
         type=float,
@@ -225,6 +245,7 @@ if __name__ == "__main__":
         1 <= args.orders <= 1000
         and 1 <= args.riders <= 1000
         and 0 <= args.duration < args.timeout
+        and 0 <= args.hold < args.timeout
     ):
         parser.error(
             "Use 1-1000 actors per type and a nonnegative duration below the timeout"

@@ -32,10 +32,30 @@ class Item(Model):
     quantity: int = Field(
         ge=1, le=1000, strict=True, validation_alias=AliasChoices("quantity", "qty")
     )
-    price: Money = Field(validation_alias=AliasChoices("price", "unit_price"))
+    price: Money | None = Field(
+        default=None, validation_alias=AliasChoices("price", "unit_price")
+    )
+
+
+class Menu(Model):
+    prices: dict[Id, Money] = Field(min_length=1, max_length=500)
 
 
 class Create(Model):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "anyOf": [
+                {"required": ["items"], "properties": {"items": {"minItems": 1}}},
+                {"required": ["total"], "properties": {"total": {"type": "integer"}}},
+            ],
+            "examples": [
+                {
+                    "restaurant_id": "restaurant-id",
+                    "items": [{"name": "Dosa", "quantity": 2}],
+                }
+            ],
+        }
+    )
     restaurant_id: Id
     total: Money | None = None
     items: list[Item] = Field(default_factory=list, max_length=100)
@@ -48,6 +68,8 @@ class Create(Model):
 
     @model_validator(mode="after")
     def check_amount(self):
+        if self.items and any(i.price is None for i in self.items):
+            return self
         subtotal = sum(i.quantity * i.price for i in self.items)
         if self.items and self.total is not None and self.total != subtotal:
             raise ValueError("total must equal the item subtotal")
@@ -92,17 +114,25 @@ class OrderView(BaseModel):
     created_at: float
     updated_at: float
     assigned_at: float | None
+    items: list[Item]
 
 
 class Offer(BaseModel):
     offer_id: str
     order_id: str
+
+
+class TimedOffer(Offer):
     offered_at: float
     expires_at: float
 
 
 class Offers(BaseModel):
     offers: list[Offer]
+
+
+class TimedOffers(BaseModel):
+    offers: list[TimedOffer]
 
 
 class Actor(BaseModel):
@@ -151,9 +181,14 @@ class Tracking(BaseModel):
     eta_seconds: int | None
 
 
+class StreamEvent(Tracking):
+    replay: bool = False
+    occurred_at: float | None = None
+
+
 class Answer(Tracking):
     answer: str
-    intent: Literal["location", "delay"]
+    intent: Literal["location", "delay", "both", "unknown"]
     tools: list[str]
     delay_reason: str | None
 

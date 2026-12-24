@@ -7,9 +7,8 @@ from collections import Counter
 
 from fastapi import APIRouter, Query
 
-from .db import transaction
 from .models import Answer, Ask, Report
-from .security import User, authorize, limits
+from .security import User, authenticated, authorize, limits
 from .tracking import END, owned, snapshot
 
 router = APIRouter()
@@ -27,6 +26,9 @@ EXAMPLES = {
         "how far away is my delivery",
         "where is my driver",
         "check progress",
+        "has the courier picked it up",
+        "how many minutes until delivery",
+        "can I see the current position",
     ],
     "delay": [
         "why is it late",
@@ -40,6 +42,14 @@ EXAMPLES = {
         "still waiting for my order",
         "why is my food so slow",
         "explain the delay",
+        "is my order delayed",
+        "how late is my order",
+        "what is delaying my order",
+        "what is the delay on my order",
+        "my delivery is past the eta what happened",
+        "what caused the holdup",
+        "why is the eta increasing",
+        "what went wrong with my food",
     ],
 }
 
@@ -53,8 +63,67 @@ VOCAB = set().union(*COUNTS.values())
 
 
 def intent(question):
+    # Explicit evidence takes precedence over ambiguous bag-of-words scores.
+    raw = words(question)
+    terms = set(raw)
+    late = bool(
+        terms
+        & {
+            "late",
+            "delay",
+            "delays",
+            "delayed",
+            "delaying",
+            "overdue",
+            "slow",
+            "holdup",
+            "waiting",
+            "stuck",
+            "behind",
+            "longer",
+            "missed",
+        }
+    ) or bool(
+        re.search(
+            r"taking (?:so |too )?long|past (?:the |my )?eta|holding up|not arrived|what happened|running behind|hasn.t arrived",
+            question.lower(),
+        )
+    )
+    tracking = bool(
+        terms
+        & {
+            "where",
+            "location",
+            "position",
+            "status",
+            "progress",
+            "track",
+            "tracking",
+            "when",
+        }
+    )
+    if late:
+        return "both" if tracking or ("eta" in terms and "and" in terms) else "delay"
+    if tracking or "how long until" in question.lower():
+        return "location"
+    tokens = [t for t in raw if t in VOCAB]
+    if not terms & {
+        "why",
+        "eta",
+        "arrive",
+        "ready",
+        "minutes",
+        "far",
+        "picked",
+        "long",
+        "wrong",
+        "arrived",
+        "time",
+        "now",
+        "happened",
+    }:
+        return "unknown"
     # Multinomial naive Bayes with Laplace smoothing and equal class priors.
-    tokens = [t for t in words(question) if t in VOCAB]
 
     def score(label):
         counts = COUNTS[label]
@@ -111,7 +180,7 @@ def run_tools(db, order_id, user, label):
         ),
     }
     plan = ["get_order", "get_tracking"]
-    if label == "delay":
+    if label in ("delay", "both"):
         plan.append("classify_delay")
     for name in plan:
         results[name] = tools[name]()
@@ -123,7 +192,22 @@ def ask(body: Ask, user: User):
     """Local intent classification followed by scoped order, tracking and delay tools."""
     limits.check("ask", user["sub"], 30, 2)
     label = intent(body.question)
-    with transaction(False) as db:
+    with authenticated(user) as db:
+        if label == "unknown":
+            order = owned(db, body.order_id, user)
+            return {
+                "answer": "I can check your delivery status, ETA or reasons for a delay. Which would you like?",
+                "intent": label,
+                "tools": ["get_order"],
+                "delay_reason": None,
+                "order_id": order["id"],
+                "status": order["status"],
+                "paid": bool(order["paid"]),
+                "rider_id": order["rider"],
+                "location": None,
+                "online": None,
+                "eta_seconds": None,
+            }
         results = run_tools(db, body.order_id, user, label)
         state = results["get_tracking"]
         reason = None
@@ -154,7 +238,7 @@ def ask(body: Ask, user: User):
 def delays(user: User, limit: int = Query(100, ge=1, le=500)):
     """Group the oldest open orders by observable delay signal."""
     authorize(user, "admin")
-    with transaction(False) as db:
+    with authenticated(user) as db:
         rows = db.execute(
             """SELECT * FROM orders WHERE status NOT IN ('CANCELLED','DELIVERED')
             ORDER BY created LIMIT ?""",

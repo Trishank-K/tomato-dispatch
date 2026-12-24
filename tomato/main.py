@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from . import dispatch, orders, support, tracking
+from . import dispatch, operations, orders, support, tracking
 from .db import initialize, transaction
 from .models import Actors, Failure, Seed
 from .security import Problem, actor, enabled, key, limits, require, webhook_key
@@ -62,6 +62,8 @@ async def problem(request, exc):
 @app.exception_handler(RequestValidationError)
 async def bad_input(request, exc):
     error = exc.errors()[0]
+    if error["loc"] == ("header", "X-Signature"):
+        return failure(401, "BAD_SIGNATURE", "Missing signature")
     return failure(
         422, "INVALID_INPUT", ".".join(map(str, error["loc"])) + " " + error["msg"]
     )
@@ -112,6 +114,7 @@ def seed(body: Seed, request: Request):
                     body.near.lat,
                     body.near.lng,
                     body.rider_capacity if role == "rider" else 0,
+                    evaluation=True,
                 )
                 for _ in range(getattr(body, role + "s"))
             ]
@@ -119,5 +122,5 @@ def seed(body: Seed, request: Request):
         }
 
 
-for module in (orders, tracking, support):
+for module in (orders, tracking, support, operations):
     app.include_router(module.router, prefix="/api")

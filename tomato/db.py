@@ -33,7 +33,22 @@ def connection():
 def initialize():
     db = connection()
     db.execute("PRAGMA journal_mode=WAL")
-    db.executescript(Path(__file__).with_name("schema.sql").read_text())
+    with transaction():
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version > 1:
+            raise RuntimeError("Database requires a newer server")
+        if version == 0:
+            # executescript commits an open transaction on some Python versions.
+            for name in ("schema.sql", "001.sql"):
+                sql = ""
+                for line in Path(__file__).with_name(name).read_text().splitlines(True):
+                    sql += line
+                    if sqlite3.complete_statement(sql):
+                        db.execute(sql)
+                        sql = ""
+                if sql.strip():
+                    raise RuntimeError(f"Incomplete migration in {name}")
+            db.execute("PRAGMA user_version=1")
 
 
 def close_connection():
@@ -50,16 +65,30 @@ def transaction(write=True):
     # transaction remains the authority across independent worker processes.
     with _writer if write else nullcontext():
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        _local.changes = set()
         try:
             yield db
             db.commit()
         except BaseException:
             db.rollback()
             raise
+    if _local.changes:
+        from .live import publish
+
+        publish(_local.changes)
+
+
+def changed(*ids):
+    """Notify subscribers only after a successful commit."""
+    _local.changes.update(i for i in ids if i)
 
 
 def ping(db, rider, lat, lng):
     seen = time.time()
+    previous = db.execute("SELECT seen FROM fixes WHERE rider=?", (rider,)).fetchone()
+    if previous and previous[0] <= seen - OFFLINE:
+        db.execute("UPDATE jobs SET waiting=0,due=? WHERE waiting=1", (seen,))
+    changed(rider)
     db.execute(
         """INSERT INTO fixes(rider,lat,lng,seen) VALUES(?,?,?,?)
         ON CONFLICT(rider) DO UPDATE SET lat=excluded.lat,lng=excluded.lng,seen=excluded.seen""",
