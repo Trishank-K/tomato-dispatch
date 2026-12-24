@@ -188,6 +188,7 @@ class StreamEvent(Tracking):
 
 class Answer(Tracking):
     answer: str
+    planner: Literal["local", "ollama", "fallback"]
     intent: Literal["location", "delay", "both", "unknown"]
     tools: list[str]
     delay_reason: str | None

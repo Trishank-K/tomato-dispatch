@@ -10,7 +10,7 @@ from scripts.sandbox import sandbox
 from scripts.simulate import auth, signed
 
 
-def run(api):
+def run(api, required_planner="local"):
     point = {"lat": 12.97, "lng": 77.59}
     actors = (
         api.post(
@@ -83,6 +83,7 @@ def run(api):
             state = next(frames)
             assert state["status"] == status
             print("SSE", json.dumps(state))
+            return state
 
         observe("PLACED")
         for status in ["ACCEPTED", "READY"]:
@@ -111,7 +112,7 @@ def run(api):
         change(near, "PICKED_UP").raise_for_status()
         observe("PICKED_UP")
         move(near, 12.987)
-        observe("PICKED_UP")
+        latest = observe("PICKED_UP")
         for question in ("Where is my order?", "Why is it late?"):
             answer = (
                 api.post(
@@ -122,7 +123,14 @@ def run(api):
                 .raise_for_status()
                 .json()
             )
-            print(question, answer["answer"], answer["tools"])
+            print(question, answer["answer"], answer["planner"], answer["tools"])
+            assert answer["planner"] == required_planner
+            for field in ("order_id", "rider_id", "status", "location", "eta_seconds"):
+                assert answer[field] == latest[field], field
+            assert "PICKED_UP" in answer["answer"]
+            if "late" in question:
+                assert answer["delay_reason"] == "NO_SIGNAL"
+                assert "classify_delay" in answer["tools"]
         change(near, "DELIVERED").raise_for_status()
         observe("DELIVERED")
 

@@ -40,7 +40,7 @@ def serve(sock, started, stopped):
 
 
 @contextmanager
-def sandbox(isolate=False):
+def sandbox(isolate=False, port=0, model=""):
     with (
         tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp,
         socket.socket() as sock,
@@ -50,9 +50,10 @@ def sandbox(isolate=False):
             WEBHOOK_SECRET=TEST_SECRET,
             DATABASE_PATH=str(Path(tmp) / "sandbox.sqlite"),
             ENABLE_EVAL="true",
+            SUPPORT_MODEL=model,
         ),
     ):
-        sock.bind(("127.0.0.1", 0))
+        sock.bind(("127.0.0.1", port))
         ctx = multiprocessing.get_context("spawn") if isolate else threading
         started, stopped = ctx.Event(), ctx.Event()
         runner = ctx.Process if isolate else ctx.Thread

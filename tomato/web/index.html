@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Tomato · Dispatch</title>
+    <link rel="stylesheet" href="app.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="./" id="home"
+          ><svg width="36" height="36" viewBox="0 0 40 40" aria-hidden="true">
+            <path
+              fill="#e83e31"
+              d="M3 20C3 10 12 7 20 10 28 7 37 10 37 20 37 31 29 37 20 37S3 31 3 20"
+            />
+            <path
+              fill="#213e31"
+              d="M19 9Q19 4 24 2L25 5Q22 6 22 9L31 7 25 12 30 16 21 14 17 19 16 14 8 14 15 10 11 6Z"
+            />
+            <path
+              d="M9 20Q8 26 14 30"
+              stroke="white"
+              stroke-width="2.7"
+              stroke-linecap="round"
+              fill="none"
+            /></svg
+          >tomato</a
+        >
+        <nav>
+          <button data-page="dispatch" class="selected">Dispatch</button
+          ><button data-page="fleet">Fleet</button
+          ><button data-page="activity">Activity</button>
+        </nav>
+        <div class="right">
+          <a href="/docs" target="_blank" rel="noopener"
+            >API docs <span aria-hidden="true">↗</span></a
+          ><span id="mode"></span><button hidden id="logout">Sign out</button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <form id="login" hidden class="panel">
+        <h1>Operations access</h1>
+        <p>
+          Use your admin bearer token. It stays in memory until you reload or
+          sign out.
+        </p>
+        <label
+          >Admin token<input
+            type="password"
+            id="token"
+            required
+            autocomplete="off" /></label
+        ><button>Open dashboard</button>
+        <p id="authError" role="alert"></p>
+      </form>
+      <p id="error" role="alert" hidden></p>
+      <div id="app" hidden>
+        <div class="heading">
+          <h1 id="title">Live dispatch</h1>
+          <span id="status" class="badge">Connecting</span
+          ><span class="spacer"></span><span id="clock"></span
+          ><button id="pause" class="outline">Pause view</button>
+        </div>
+        <section id="stats" aria-label="Dispatch metrics"></section>
+        <div id="dispatch">
+          <div class="workspace">
+            <section class="panel geo">
+              <div class="panelhead">
+                <h2>Fleet map</h2>
+                <span class="sub" id="region"></span><span class="spacer"></span
+                ><button class="outline" id="reset">Fit fleet</button>
+              </div>
+              <div id="map">
+                <svg
+                  id="city"
+                  viewBox="0 0 900 510"
+                  role="img"
+                  aria-label="Schematic position plot of online riders and active orders"
+                >
+                  <defs>
+                    <pattern
+                      id="blocks"
+                      width="98"
+                      height="78"
+                      patternUnits="userSpaceOnUse"
+                      patternTransform="rotate(-16)"
+                    >
+                      <rect width="98" height="78" fill="#fffefa" />
+                      <path
+                        d="M2 2H39V35H2z M43 2H96V35H43z M2 39H63V76H2z M67 39H96V76H67z"
+                        fill="#ebe9e3"
+                      />
+                      <path
+                        d="M21 2V35M2 58H63M77 2V35"
+                        stroke="#f6f5f1"
+                        stroke-width="2"
+                      />
+                    </pattern>
+                    <pattern
+                      id="trees"
+                      width="23"
+                      height="21"
+                      patternUnits="userSpaceOnUse"
+                    >
+                      <rect width="23" height="21" fill="#cce1c3" />
+                      <circle cx="8" cy="6" r="3" fill="#bdd9b3" />
+                      <circle cx="19" cy="18" r="3.5" fill="#c0dcba" />
+                    </pattern>
+                    <path
+                      id="roads"
+                      d="M-40 148L197 69 272 79 391 135 482 126 726 53 984 47 M-10 361L179 264 292 254 537 282 666 282 950 196 M293 -55L315 105 291 249 332 368 301 570 M99 -20L125 92 179 266 146 396 12 560 M-5 438L144 395 330 365 422 369 577 423 790 389 915 349 M421 550L423 366 449 267 480 126 505 -15 M739 -45L724 52 670 149 666 281 703 404 787 540 M900 484L820 359 806 241 770 134 795 -22 M541 -20L565 89 596 183 534 279 577 423 586 555 M220 550L257 432 224 343 179 265 172 141 197 69 244 -30 M-5 196L170 141 306 155 485 200 598 181 770 134 945 115"
+                    />
+                  </defs>
+                  <g id="terrain"></g>
+                  <g id="course"></g>
+                </svg>
+                <div id="markers"></div>
+                <div class="zoom">
+                  <button aria-label="Zoom in" id="plus">+</button
+                  ><button aria-label="Zoom out" id="minus">−</button>
+                </div>
+                <div id="focus" hidden></div>
+              </div>
+              <div class="legend">
+                <i class="dot green"></i>Available<i class="dot red"></i>On
+                delivery<i class="dot gold"></i>Reserved<span
+                  class="spacer"
+                ></span
+                ><span id="mapnote">Relative positions</span>
+              </div>
+            </section>
+            <section class="panel queue">
+              <div class="panelhead">
+                <h2>Active orders</h2>
+                <span id="count"></span><span class="spacer"></span
+                ><button id="clear">Clear selection</button>
+              </div>
+              <div id="filter">
+                <button data-filter="all" class="selected">All</button
+                ><button data-filter="prep">Preparing</button
+                ><button data-filter="wait">Ready</button
+                ><button data-filter="trip">On route</button>
+              </div>
+              <div id="list"></div>
+            </section>
+          </div>
+        </div>
+        <section id="fleet" class="panel" hidden>
+          <div class="panelhead">
+            <h2>Online riders</h2>
+            <span class="spacer"></span
+            ><input
+              id="search"
+              placeholder="Find rider"
+              aria-label="Find rider"
+            />
+          </div>
+          <div class="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Rider</th>
+                  <th>State</th>
+                  <th>Load</th>
+                  <th>Reserved</th>
+                  <th>Last ping</th>
+                </tr>
+              </thead>
+              <tbody id="fleetRows"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="panel log">
+          <div class="panelhead">
+            <h2>Order activity</h2>
+            <span class="spacer"></span><button id="see">View all ↗</button>
+          </div>
+          <div class="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Order</th>
+                  <th>Event</th>
+                  <th>Rider</th>
+                </tr>
+              </thead>
+              <tbody id="eventRows"></tbody>
+            </table>
+          </div>
+        </section>
+        <footer>Tomato Operations · <span id="foot"></span></footer>
+      </div>
+    </main>
+  </body>
+</html>

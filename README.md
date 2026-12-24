@@ -2,6 +2,8 @@
 
 A single-city delivery backend with a durable dispatch queue, spatial rider search, signed payments, live SSE tracking and order support. FastAPI serves HTTP and SSE. A background consumer runs independently of request handlers. SQLite with WAL and R-tree keeps reservations, state transitions and queue operations in one transactional store.
 
+[Five-minute walkthrough](docs/walkthrough.md) · [Architecture diagrams](docs/architecture.md) · [Design decisions](docs/decisions.md) · [50,000-order results](docs/endurance.json)
+
 ## Try one delivery
 
 With Python 3.11+ and [uv](https://docs.astral.sh/uv/) installed, run from this directory.
@@ -22,16 +24,26 @@ uv run uvicorn tomato.main:app --host 127.0.0.1 --port 8000
 
 Open [Swagger UI](http://127.0.0.1:8000/docs), [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) or [health](http://127.0.0.1:8000/health). Configuration creates an ignored `.env` with a random JWT key, evaluation actors enabled and the required test webhook secret. Existing configuration is preserved.
 
+## Follow live deliveries
+
+Run `uv run python -m scripts.demo` and open [the demo city](http://127.0.0.1:8010/ops/?demo=1). This standalone process creates orders, pays, dispatches and moves 20 simulated riders through the HTTP API. It uses a temporary database and pauses the simulation after 90 seconds without a viewer. Select an order to see its stops or search the fleet and inspect a rider's slots. The map is schematic and travel is accelerated.
+
+For the persistent API, open [the operator console](http://127.0.0.1:8000/ops/) and enter the `token` value from `uv run python -m tomato.security admin`. The page keeps the token in memory. Its protected `GET /api/admin/board` snapshot reports citywide totals and shows details for up to 500 online riders, the oldest 150 active orders and 60 recent events. Only the disposable demo exposes an unauthenticated board.
+
 ## Reproduce the evaluation
 
 ```sh
 uv run python -m pytest -q
+uv run python -m scripts.rehearse
 uv run python -m scripts.simulate
 uv run python -m scripts.simulate --orders 300
 uv run python -m scripts.simulate --orders 300 --duration 100
 uv run python -m scripts.simulate --orders 60 --riders 10 --capacity 1 --hold 3
+uv run python -m scripts.endurance --output data/endurance.json
 uv run python -m scripts.container_check
 ```
+
+The rehearsal starts an empty loopback API and executes an [independent client](scripts/contract.py) in another process. It checks the documented paths, role boundaries, idempotency, signed payments, nearest-rider selection, eight simultaneous claims, SSE, ETA and support. To use a separately started **empty evaluation instance**, run `uv run python -m scripts.contract http://127.0.0.1:8000`. The client creates data and signs events with the evaluation secret.
 
 Set `REAL_TIMERS=1` before pytest to include a 61-second wall-clock test for expiry, reassignment, silence and return to service. The normal suite also forces these deadlines directly. Tests use HTTP sockets, four competing worker processes, duplicate webhook deliveries, parallel idempotent creates and simultaneous accepts. The CI workflow checks formatting, lint, real timers, integration tests, a 300-order burst and container recovery. The container check requires Docker. It builds the image, uses a random loopback port, kills the test container with an order at READY, recreates it on the same private volume, verifies the order and accepts its offer. The script removes its disposable container and volume on exit.
 
@@ -43,7 +55,9 @@ The simulator reports p95 READY-to-offer and READY-to-claim times from server ti
 
 ### Local verification
 
-One Windows loopback run with 300 orders arriving over 100 seconds and 100 moving riders completed in 103.633 seconds. All 300 competing claims returned a conflict. Peak load was two, with 2,100 location posts, a 68 ms p95 time to offer and a 1.492 s p95 time to claim.
+The [accelerated volume run](docs/endurance.json) delivered 50,000 orders in 237.248 seconds with 50,000 matching payments and closed offers, zero invalid assignment histories and no outstanding jobs or reservations. SQLite integrity and foreign key checks passed. The p95 READY-to-offer time was 94.16 ms. This run calls the service layer in waves of 25 against a real database. It excludes HTTP, per-request JWT decoding, signature parsing, travel time and streaming. Use the simulator below for concurrent HTTP results.
+
+The [Windows loopback HTTP run](docs/http-simulation.json) with 300 orders arriving over 100 seconds and 100 moving riders completed in 103.068 seconds. All 300 competing claims returned a conflict. Peak load was two, with 2,100 location posts, a 64 ms p95 time to offer and a 1.421 s p95 time to claim.
 
 A separate 300-order burst finished in 18.277 seconds, with 3.828 s p95 to offer and 5.588 s p95 to claim. In a capacity stress run with 60 simultaneous orders, ten single-slot riders and a three-second hold, every order completed in 22.414 seconds. Waiting for a slot pushed p95 time to offer to 16.929 seconds. Each run verified the final assignment of every delivered order. Hardware, background load and travel duration affect these figures.
 
@@ -126,7 +140,13 @@ Use a streaming HTTP client with a bearer header. Customers can subscribe only t
 
 Reconnect with `Last-Event-ID` from the SSE `id:` field to recover missed workflow changes. A transaction trigger journals payment, assignment and state changes. Historical frames carry `replay:true` and omit historical GPS estimates by setting location and ETA to null. Location changes reuse the workflow ID and coalesce to the newest fix. Delivered orders have ETA zero. A stale rider has no live location or ETA.
 
-For support, send `POST /api/support/ask` with `{"order_id":"…","question":"Why is it late?"}` or `"Where is my order?"`. Explicit delay and location phrases handle direct and compound questions. A local multinomial naive Bayes classifier resolves ambiguous language and an unsupported question prompts clarification. The tools check ownership, read tracking and optionally classify delay evidence in one database snapshot. The response lists the tools executed. Status, location and ETA come exclusively from those results. This is a bounded English model with templated responses and no external model dependency.
+For support, send `POST /api/support/ask` with `{"order_id":"…","question":"Why is it late?"}` or `"Where is my order?"`. The default planner combines explicit phrases with a local multinomial naive Bayes classifier. An unsupported question prompts clarification. The response identifies the planner and lists the tools executed. Status, location, delay evidence and ETA come exclusively from a fresh database snapshot.
+
+### Optional native model calls
+
+If Ollama is stopped, start it in a separate terminal with `ollama serve`. Run `ollama pull qwen3:0.6b`, set `SUPPORT_MODEL=qwen3:0.6b` in `.env` and restart the API. Run `uv run python -m scripts.model_check` to preload the model and require native calls for both questions in an isolated HTTP session. This check fails if either question takes the fallback.
+
+The server checks ownership before asking Ollama to choose tools on loopback. It sends the question and tool definitions, binds the order itself and checks access again before execution. It rejects model-supplied arguments and ignores generated prose. The `planner` field reports `ollama` for validated calls, `local` when the model is disabled or `fallback` when it is unavailable, busy, over the four-second deadline or inconsistent with a known intent.
 
 `GET /api/admin/delays?limit=100` groups the oldest open orders by the same signals. Thresholds are two minutes waiting for restaurant acceptance, 20 minutes preparing, 30 seconds unassigned, 15 minutes awaiting pickup and 30 minutes in transit. Payment pending and stale location have separate codes. `NO_SIGNAL` means the stored evidence cannot explain a delay. There is no traffic or weather feed.
 

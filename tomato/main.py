@@ -3,14 +3,16 @@ import sqlite3
 import threading
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
-from . import dispatch, operations, orders, support, tracking
+from . import board, dispatch, operations, orders, support, tracking
 from .db import initialize, transaction
 from .models import Actors, Failure, Seed
 from .security import Problem, actor, enabled, key, limits, require, webhook_key
@@ -122,5 +124,11 @@ def seed(body: Seed, request: Request):
         }
 
 
-for module in (orders, tracking, support, operations):
+for module in (orders, tracking, support, operations, board):
     app.include_router(module.router, prefix="/api")
+
+app.mount(
+    "/ops",
+    StaticFiles(directory=Path(__file__).with_name("web"), html=True),
+    name="operations",
+)

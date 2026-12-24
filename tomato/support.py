@@ -6,7 +6,9 @@ import time
 from collections import Counter
 
 from fastapi import APIRouter, Query
+from starlette.concurrency import run_in_threadpool
 
+from .assistant import choose
 from .models import Answer, Ask, Report
 from .security import User, authenticated, authorize, limits
 from .tracking import END, owned, snapshot
@@ -188,16 +190,27 @@ def run_tools(db, order_id, user, label):
 
 
 @router.post("/support/ask", tags=["Support"], response_model=Answer)
-def ask(body: Ask, user: User):
-    """Local intent classification followed by scoped order, tracking and delay tools."""
+async def ask(body: Ask, user: User):
+    """Authorize before model selection, then revalidate and execute tools on fresh data."""
     limits.check("ask", user["sub"], 30, 2)
-    label = intent(body.question)
+
+    def preflight():
+        with authenticated(user) as db:
+            owned(db, body.order_id, user)
+
+    await run_in_threadpool(preflight)
+    label, planner = await choose(body.question, intent(body.question))
+    return await run_in_threadpool(answer_from_tools, body, user, label, planner)
+
+
+def answer_from_tools(body, user, label, planner):
     with authenticated(user) as db:
         if label == "unknown":
             order = owned(db, body.order_id, user)
             return {
                 "answer": "I can check your delivery status, ETA or reasons for a delay. Which would you like?",
                 "intent": label,
+                "planner": planner,
                 "tools": ["get_order"],
                 "delay_reason": None,
                 "order_id": order["id"],
@@ -228,6 +241,7 @@ def ask(body: Ask, user: User):
         return dict(
             answer=answer,
             intent=label,
+            planner=planner,
             tools=list(results),
             delay_reason=reason,
             **state,
