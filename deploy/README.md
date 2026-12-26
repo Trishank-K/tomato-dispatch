@@ -32,6 +32,18 @@ gcloud compute instances create tomato-api --project="$PROJECT" \
 
 The startup script checks the source digest and generates the signing key once in a root-only file on the VM. Named Docker volumes hold SQLite data, certificates and model files. The API can serve requests during the first model download. Support uses the local tool selector while the model is unavailable. Boot progress appears in the serial console. Look for `Tomato API healthy` and `Tomato model ready and preloaded`.
 
+### GPS and proxy connections
+
+Caddy retires an idle upstream connection after two seconds, before Uvicorn's five-second idle timeout. This avoids reusing a connection just as the server closes it during the next five-second GPS pulse. The timeout applies to idle pooled connections. Active SSE responses still flush immediately. The proxy does not replay failed POST requests.
+
+On a reboot, the startup script checks the Caddy configuration even when the API archive is unchanged. It validates a changed configuration before reloading it. To exercise synchronized GPS updates and real route stops on a dedicated evaluation host, run the following command with no other online test riders in the area. The travel speed is accelerated. Allow 60 seconds of silence between runs in the same area.
+
+```bash
+WEBHOOK_SECRET=whsec_aiopen_r2_test uv run python -m scripts.simulate \
+  --url "https://$DOMAIN" --orders 40 --riders 16 --mixed-capacity \
+  --duration 22 --speed-kmh 600 --timeout 120
+```
+
 ## Verify and retire
 
 Run `uv run python -m scripts.contract --hosted "https://$DOMAIN"` on a dedicated evaluation instance with no other active riders. It creates disposable accounts and a test order, signs with the public test key and checks the entire delivery over HTTPS. Wait at least 60 seconds after this check before running the simulator in the same area.

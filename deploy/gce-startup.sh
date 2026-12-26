@@ -27,6 +27,32 @@ fi
 systemctl enable --now docker
 opts=(--restart unless-stopped --network tomato-net --log-opt max-size=10m --log-opt max-file=3)
 docker network inspect tomato-net >/dev/null 2>&1 || docker network create tomato-net
+configure_proxy() {
+  cat > Caddyfile.next <<EOF
+$alt, $host {
+  request_body {
+    max_size 1MB
+  }
+  reverse_proxy tomato-api:8000 {
+    flush_interval -1
+    # Retire pooled connections before Uvicorn's five-second idle timeout.
+    transport http {
+      keepalive 2s
+    }
+  }
+}
+EOF
+  if cmp -s Caddyfile.next Caddyfile; then
+    return
+  fi
+  docker run --rm -v "$root/Caddyfile.next:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+  # Preserve the inode mounted into the running container.
+  cat Caddyfile.next > Caddyfile
+  if [[ $1 == reload ]]; then
+    docker exec tomato-proxy caddy reload --config /etc/caddy/Caddyfile
+    echo "Tomato proxy configuration reloaded"
+  fi
+}
 deploy_api() {
   metadata tomato-source | base64 -d > source.tar.gz
   echo "$digest  source.tar.gz" | sha256sum --check
@@ -42,17 +68,7 @@ deploy_api() {
   fi
   docker build --tag "tomato:$digest" "release-$digest"
   docker pull caddy:2-alpine
-  cat > Caddyfile <<EOF
-$alt, $host {
-  request_body {
-    max_size 1MB
-  }
-  reverse_proxy tomato-api:8000 {
-    flush_interval -1
-  }
-}
-EOF
-  docker run --rm -v "$root/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+  configure_proxy install
   for name in tomato-api tomato-proxy; do
     if docker container inspect "$name" >/dev/null 2>&1; then
       docker rm -f "$name"
@@ -69,6 +85,11 @@ if [[ ! -f deployed || $(cat deployed) != "$digest $host $alt" ]] ||
   deploy_api
 else
   docker start tomato-api tomato-proxy
+  # Report upstream failures without emitting URLs, request bodies or headers.
+  docker logs --since 30m tomato-proxy 2>&1 | grep '"status":502' | \
+    grep -Eo 'connection reset by peer|broken pipe|EOF|connection refused|i/o timeout' | \
+    sort | uniq -c || true
+  configure_proxy reload
 fi
 for i in {1..40}; do
   if docker exec tomato-api python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=3)' 2>/dev/null; then
