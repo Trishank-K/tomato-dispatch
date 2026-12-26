@@ -1,4 +1,4 @@
-"""Standalone evaluator. Only httpx and the standard library. Use an empty loopback API."""
+"""Standalone evaluator for a dedicated test API. Creates actors and a paid test order."""
 
 import argparse
 import hashlib
@@ -14,9 +14,19 @@ from uuid import uuid4
 import httpx
 
 
-def verify(base):
+def verify(base, *, hosted=False):
     target = urlsplit(base)
-    if target.scheme != "http" or target.hostname not in {
+    if hosted:
+        if (
+            target.scheme != "https"
+            or not target.hostname
+            or target.username is not None
+            or target.path not in ("", "/")
+            or target.query
+            or target.fragment
+        ):
+            raise ValueError("Use an HTTPS origin for a hosted evaluation")
+    elif target.scheme != "http" or target.hostname not in {
         "127.0.0.1",
         "localhost",
         "::1",
@@ -134,7 +144,11 @@ def verify(base):
 
         def webhook(code, age=0, extra=b""):
             stamp = str(int(time.time()) - age)
-            secret = os.environ.get("WEBHOOK_SECRET", "whsec_aiopen_r2_test").encode()
+            secret = b"whsec_aiopen_r2_test"
+            if not hosted:
+                secret = os.environ.get(
+                    "WEBHOOK_SECRET", "whsec_aiopen_r2_test"
+                ).encode()
             sig = hmac.new(
                 secret, stamp.encode() + b"." + raw, hashlib.sha256
             ).hexdigest()
@@ -213,6 +227,9 @@ def verify(base):
                     result["status"] == "PICKED_UP" and "PICKED_UP" in result["answer"]
                 )
                 assert result["eta_seconds"] == second["eta_seconds"]
+                print(
+                    f"      {q}  planner={result['planner']}  tools={result['tools']}"
+                )
                 if "late" in q:
                     assert "classify_delay" in result["tools"]
             transition(near, "DELIVERED")
@@ -230,4 +247,10 @@ def verify(base):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base_url")
-    verify(parser.parse_args().base_url)
+    parser.add_argument(
+        "--hosted",
+        action="store_true",
+        help="Use a dedicated HTTPS evaluation origin and the public test webhook key",
+    )
+    args = parser.parse_args()
+    verify(args.base_url, hosted=args.hosted)

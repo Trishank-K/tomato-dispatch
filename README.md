@@ -1,5 +1,7 @@
 # Tomato Dispatch
 
+[Live evaluation API](https://tomato.35-207-224-240.sslip.io/) · [Swagger UI](https://tomato.35-207-224-240.sslip.io/docs) · [Health check](https://tomato.35-207-224-240.sslip.io/health)
+
 A single-city delivery backend with a durable dispatch queue, spatial rider search, signed payments, live SSE tracking and order support. FastAPI serves HTTP and SSE. A background consumer runs independently of request handlers. SQLite with WAL and R-tree keeps reservations, state transitions and queue operations in one transactional store.
 
 [Five-minute walkthrough](docs/walkthrough.md) · [Architecture and data model](ARCHITECTURE.md) · [Design decisions](docs/decisions.md) · [50,000-order results](docs/endurance.json)
@@ -34,6 +36,7 @@ Use **Logout** in Swagger before changing roles. The [API guide](#api-guide) cov
 |---|---|---|
 | 22–24 Dec 2026 | OpenAI Codex helped design the transactional queue, wrote backend modules and tests, reviewed concurrency failures, and implemented the dashboard, benchmarks and documentation. | Local HTTP rehearsals, competing worker processes, load simulations and Docker restart tests. |
 | 26 Dec 2026 | Codex reproduced scheduling starvation and inaccurate recovery explanations, implemented fixes, added browser and streaming checks, and prepared the submission documentation. | Two-area backlog, missed-wakeup race, recovery history, route comparison, 500 SSE streams and a 50,000-order service-layer audit. |
+| 26 Dec 2026 | Codex configured Compute Engine, TLS and a hosted contract test. | Private Brave window, live order lifecycle, model tool calls and a 300-order run against the HTTPS endpoint. |
 
 At runtime, optional Qwen3 through Ollama selects among `get_tracking`, `classify_delay` and `clarify`. The backend binds the authenticated order through `get_order`, validates tool choices and renders facts from stored data. [Support code](tomato/support.py) and [model adapter](tomato/assistant.py) show the boundary.
 
@@ -222,6 +225,8 @@ The server checks ownership before asking Ollama to choose tools. It sends the q
 - Use one always-on host. WAL permits concurrent readers and one writer. For multiple hosts, use a shared transactional reservation store, a broker for committed updates and a distributed limiter. Separate SQLite files cannot coordinate assignments.
 
 ## Deployment
+
+The evaluation API runs on one Compute Engine VM in Mumbai. [Startup script](deploy/gce-startup.sh) and [deployment notes](deploy/README.md) cover persistence, HTTPS, model startup and verification.
 
 Run `python -m scripts.configure` followed by `docker compose up --build -d` for a local container with a named data volume on port 8000. For a public container host, build [Dockerfile](Dockerfile), use one always-on instance, mount a persistent local volume writable by UID 10001 at `/data`, route TLS to the configured `PORT` (default 8000), disable proxy buffering for SSE and use `/health` for readiness.
 
