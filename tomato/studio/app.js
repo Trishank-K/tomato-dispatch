@@ -44,7 +44,12 @@ let data,
   modalId,
   feed,
   view,
-  toastTimer;
+  toastTimer,
+  refreshTimer,
+  refreshing = false,
+  lastSnapshot = 0;
+// A delivery can reach the SSE client before the next fleet snapshot.
+const confirmed = new Set();
 const byId = (id) => data?.orders.find((o) => o.id === id);
 const rider = (id) => data.fleet.find((r) => r.id === id);
 const eta = (value) =>
@@ -109,9 +114,11 @@ function page() {
   $("offline").hidden = true;
   $("new").disabled = !staticView && !data;
   if (data) render();
+  refresh();
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", page);
+document.addEventListener("visibilitychange", refresh);
 const eventLabel = (e) =>
   e.status === "PLACED"
     ? e.paid
@@ -315,6 +322,30 @@ $("orders").onclick = (e) => {
 function receive(d) {
   if (data && data.at > d.at) return;
   data = d;
+  lastSnapshot = Date.now();
+  // Reconcile terminal events without counting the same delivery twice.
+  for (const id of confirmed) {
+    const order = byId(id);
+    if (!order || order.status === "DELIVERED") {
+      confirmed.delete(id);
+      continue;
+    }
+    finish(order);
+  }
+  if (view !== "benchmarks") $(view).hidden = false;
+  $("connection").className = "badge live";
+  html($("connection"), "<b></b>Live demo");
+  $("new").disabled = false;
+  $("offline").hidden = true;
+  $("loading").hidden = true;
+  syncOrders();
+}
+function finish(order) {
+  order.status = "DELIVERED";
+  order.eta = 0;
+  data.delivered++;
+}
+function syncOrders() {
   active = data.orders.filter((o) => o.status !== "DELIVERED");
   if (!active.some((o) => o.id === selected)) {
     selected = (
@@ -326,18 +357,26 @@ function receive(d) {
     )?.id;
     reset();
   }
-  $("connection").className = "badge live";
-  html($("connection"), "<b></b>Live demo");
-  $("new").disabled = false;
-  $("offline").hidden = true;
-  $("loading").hidden = true;
   render();
 }
 async function refresh() {
+  clearTimeout(refreshTimer);
+  if (document.hidden) return;
+  const interactive = dialog.open && ($("ticket") || modalId);
+  if (view === "benchmarks" && !interactive) return;
+  if (view !== "benchmarks" && data && Date.now() - lastSnapshot > 5000) {
+    // The disposable fleet may have shut down while this view was idle.
+    $(view).hidden = true;
+    $("new").disabled = true;
+    $("connection").className = "badge";
+    html($("connection"), "<b></b>Connecting");
+    $("offline").hidden = false;
+    $("offline").textContent = "Refreshing the demo fleet…";
+  }
+  if (refreshing) return;
+  refreshing = true;
   try {
-    const interactive = dialog.open && ($("ticket") || modalId);
-    if (!document.hidden && (view !== "benchmarks" || interactive))
-      receive(await api("state"));
+    receive(await api("state"));
   } catch {
     $("connection").className = "badge";
     html($("connection"), "<b></b>Reconnecting");
@@ -346,7 +385,8 @@ async function refresh() {
       "Demo updates interrupted. Reconnecting automatically…";
     $("offline").hidden = view === "benchmarks";
   }
-  setTimeout(refresh, 1450);
+  refreshing = false;
+  refreshTimer = setTimeout(refresh, 1450);
 }
 function popups() {
   for (const [btn, box] of [
@@ -482,6 +522,10 @@ async function newOrder(shop = 0, instant = false) {
       options(data.places, 0) +
       '</select></label><label class="field">Dispatch mode<select id="mode"><option value="normal">Full journey · Include preparation</option><option value="race">Claim race · Ready immediately</option></select></label><p id="explain"></p><button id="submitOrder" class="primary wide"></button><p role="alert" id="error"></p></form>',
   );
+  if (view === "benchmarks") {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(refresh, 1450);
+  }
   $("mode").value = instant ? "race" : "normal";
   const summary = () => {
     const i = +$("shop").value,
@@ -570,7 +614,7 @@ function updateOrder() {
       "</strong><small>To " +
       data.places[o.place].name +
       '</small></div><strong id="eta">' +
-      (r ? eta(o.eta) : "") +
+      (r && o.status !== "DELIVERED" ? eta(o.eta) : "") +
       '</strong></div><div class="line">' +
       [1, 2, 3, 4]
         .map((i) => '<span class="' + (step >= i ? "hit" : "") + '"></span>')
@@ -631,18 +675,24 @@ function openOrder(id, race = false) {
   stream.onmessage = (e) => {
     if (feed !== stream) return;
     const frame = JSON.parse(e.data);
+    if (frame.status === "DELIVERED") {
+      stream.close();
+      const order = byId(id);
+      if (order && order.status !== "DELIVERED") {
+        confirmed.add(id);
+        finish(order);
+        syncOrders();
+      }
+      $("stream").textContent = "Delivery confirmed";
+      return;
+    }
     $("eta").textContent = frame.rider_id ? eta(frame.eta_seconds) : "";
-    const done = frame.status === "DELIVERED";
     let message = "Finding a rider";
     if (frame.status === "ACCEPTED") message = "Kitchen preparing order";
     else if (frame.online === false) message = "Rider GPS offline";
     else if (frame.location)
       message = frame.location.lat.toFixed(4) + "° N, " + frame.location.lng.toFixed(4) + "° E";
-    $("stream").textContent = done ? "Delivery confirmed" : "Live tracking · " + message;
-    if (done) {
-      stream.close();
-      $("locate").hidden = true;
-    }
+    $("stream").textContent = "Live tracking · " + message;
   };
   stream.onerror = () => {
     if (feed === stream) $("stream").textContent = "Reconnecting to tracking…";
@@ -695,4 +745,3 @@ $("about").onclick = $("help").onclick = () => {
   $("tryRace").onclick = () => newOrder(0, true);
 };
 page();
-refresh();

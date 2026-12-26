@@ -10,6 +10,21 @@ from tomato.db import transaction
 from tomato.security import actor
 
 
+def check_idle_return(page):
+    # Advance the browser clock past demo expiry and hold the new snapshot.
+    page.evaluate("() => { const now = Date.now; Date.now = () => now() + 91000; }")
+    held = []
+    page.route("**/lab/state", lambda route: held.append(route), times=1)
+    with page.expect_request("**/lab/state"):
+        page.click('[data-tab="dispatch"]')
+    expect(page.locator("#dispatch")).to_be_hidden()
+    expect(page.locator("#connection")).to_have_text("Connecting")
+    expect(page.locator("#new")).to_be_disabled()
+    held.pop().continue_()
+    expect(page.locator("#connection")).to_have_text("Live demo")
+    expect(page.locator("#dispatch")).to_be_visible()
+
+
 def check():
     with (
         sandbox() as base,
@@ -57,6 +72,9 @@ def check():
                     "pageerror", lambda error, errors=errors: errors.append(str(error))
                 )
                 page.goto(base + "/ops/")
+                expect(page.locator('link[rel="icon"]')).to_have_attribute(
+                    "href", "/studio/mark.svg"
+                )
                 page.fill("#token", world.customer["token"])
                 page.click("#login button")
                 expect(page.locator("#authError")).to_contain_text("admin")
@@ -104,6 +122,17 @@ def check():
                     expect(page.locator("#stream")).to_contain_text("Kitchen preparing")
                     page.click("#close")
                     page.click("#new")
+                page.evaluate("""() => {
+                    const Feed = window.EventSource;
+                    window.EventSource = class extends Feed {
+                        constructor(url) {
+                            super(url);
+                            window.completeOrder = () => this.onmessage({
+                                data: JSON.stringify({status: "DELIVERED", eta_seconds: 0})
+                            });
+                        }
+                    };
+                }""")
                 page.select_option("#mode", "race")
                 page.click("#submitOrder")
                 expect(page.locator("#proof .ok")).to_contain_text("200", timeout=30000)
@@ -113,11 +142,23 @@ def check():
                 expect(page.locator("#answer")).to_contain_text(
                     "get_tracking", timeout=15000
                 )
+                # Simulate an SSE finish ahead of a stale in-flight fleet poll.
+                page.evaluate("window.completeOrder()")
+                expect(page.locator("#stream")).to_have_text("Delivery confirmed")
+                expect(page.locator("#summary .status")).to_have_text("Delivered")
+                expect(page.locator("#summary .hit")).to_have_count(4)
+                expect(page.locator("#eta")).to_be_empty()
+                page.wait_for_event(
+                    "response", predicate=lambda r: r.url.endswith("/lab/state")
+                )
+                expect(page.locator("#summary .status")).to_have_text("Delivered")
+                expect(page.locator("#locate")).to_be_hidden()
                 page.click("#close")
                 page.click('[data-tab="activity"]')
                 expect(page.locator("#allEvents")).to_contain_text("Rider assigned")
                 page.click('[data-tab="benchmarks"]')
                 expect(page.locator("#race")).to_be_visible()
+                check_idle_return(page)
                 assert not errors, errors
                 page.close()
                 print("Dashboard passed at width", width)

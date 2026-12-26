@@ -463,10 +463,11 @@ class Ticket(BaseModel, extra="forbid"):
 @router.post("/orders")
 async def create(request: Request, body: Ticket):
     sim = city(request)
-    limits.check("demo-order", "city", 6, 0.25)
     async with sim.lock:
+        require(sim.snapshot, 503, "WARMING", "City is starting")
+        limits.check("demo-order", "city", 6, 0.25)
         require(
-            sim.snapshot and sim.snapshot["totals"]["active"] < 16,
+            sim.snapshot["totals"]["active"] < 16,
             429,
             "BUSY",
             "All demo slots are busy",

@@ -11,6 +11,9 @@ def test_isolated_showcase(api):
     evaluator = World(api, 1, 1)
     private = evaluator.create().raise_for_status().json()["id"]
     base = str(api.base_url).split("/api")[0]
+    cold = api.post(base + "/lab/orders", json={"shop": 0, "place": 0})
+    assert cold.status_code == 503 and cold.json()["error"]["code"] == "WARMING"
+    assert cold.headers["Retry-After"] == "1"
     state = api.get(base + "/lab/state", timeout=28).raise_for_status()
     assert private not in state.text and '"token"' not in state.text
     assert api.get(base + "/private/snapshot").status_code == 404
