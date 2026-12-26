@@ -20,6 +20,19 @@ class Point(Model):
 
 
 class Seed(Model):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "riders": 2,
+                    "restaurants": 1,
+                    "customers": 1,
+                    "near": {"lat": 12.97, "lng": 77.59},
+                    "rider_capacity": 2,
+                }
+            ]
+        }
+    )
     riders: Count = 0
     restaurants: Count = 0
     customers: Count = 0
@@ -49,10 +62,11 @@ class Create(Model):
                 {"required": ["total"], "properties": {"total": {"type": "integer"}}},
             ],
             "examples": [
+                {"restaurant_id": "restaurant-id", "total": 25000},
                 {
                     "restaurant_id": "restaurant-id",
                     "items": [{"name": "Dosa", "quantity": 2}],
-                }
+                },
             ],
         }
     )

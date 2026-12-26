@@ -1,6 +1,6 @@
 # Inside Tomato Dispatch
 
-[Run the system](../README.md) · [Decision records](decisions.md) · [Demo guide](walkthrough.md) · [50,000-order report](endurance.json)
+[Run the system](README.md) · [Decision records](docs/decisions.md) · [Demo guide](docs/walkthrough.md) · [50,000-order report](docs/endurance.json)
 
 ## Runtime
 
@@ -34,6 +34,45 @@ flowchart LR
 ```
 
 The R-tree, latest fixes and order data live in the same database. The arrows separate responsibilities. All exposed services can run on loopback. The optional model sees the question text and tool definitions. The server supplies no credentials, order ID or GPS details to it. A user can still include personal information in the text they type.
+
+## Data model
+
+The [base schema](tomato/schema.sql) and migrations [001](tomato/001.sql) and [002](tomato/002.sql) define the following relationships.
+
+```mermaid
+erDiagram
+    ACTORS ||--o{ ORDERS : places
+    ACTORS ||--o{ ORDERS : prepares
+    ACTORS ||--o{ MENU : publishes
+    ACTORS ||--o| FIXES : reports
+    FIXES ||--|| GEO : indexes
+    ACTORS ||--o| AVAILABILITY : signals
+    ACTORS ||--o{ OFFERS : receives
+    ORDERS ||--o| PAYMENTS : settles
+    ORDERS ||--o{ OFFERS : attempts
+    ORDERS ||--o| JOBS : queues
+    ORDERS ||--o| DEAD_LETTERS : quarantines
+    ORDERS ||--|{ EVENTS : records
+```
+
+| Records | What must stay true |
+|---|---|
+| `actors`, `menu`, `orders` | The customer and restaurant are separate actor references. Each customer has one order per idempotency key. A stored request detects conflicting retries. Item prices are frozen at purchase. |
+| `payments` | Both the event ID and order ID are unique. The receipt and the paid timestamp commit together. Restaurant acceptance requires payment. |
+| `fixes`, `geo`, `availability` | Each rider has one current GPS fix. Triggers keep its R-tree coordinates in sync. The availability sequence lets a worker detect nearby supply changes during a search. |
+| `jobs`, `dead_letters` | An unassigned READY order has a scheduled job until it is claimed or quarantined. The job deadline doubles as the pending offer's expiry. Cancellation removes any outstanding work. |
+| `offers`, `orders.rider` | A partial unique index permits at most one PENDING or ASSIGNED offer per order. A trigger counts both states against rider capacity. An assignment requires a matching reservation. |
+| `events` | Each workflow change gets a sequence number for SSE replay. A recovery clears the current rider while preserving the assignment history. GPS fixes remain latest-only. |
+
+## Trade-offs
+
+| Decision | Benefit | Limit and next step |
+|---|---|---|
+| SQLite WAL on one persistent host | One transaction covers the order, queue, reservation and journal. | Writes serialize. For multi-host operation, move these invariants to a shared transactional store and use a broker for notifications. |
+| Reserve capacity when offering | Two simultaneous claims cannot take the same slot. | An unanswered offer holds the slot for up to 30 seconds. Expiry wakes nearby waiters. |
+| R-tree search and bounded routing | A spatial filter cuts the candidate set. Two-order batches can be optimized exactly. | ETA uses straight-line distance, a road factor and stop time. Calibrate against observed trips before promising arrival windows. |
+| Shared SSE snapshots and a workflow journal | Subscribers can recover missed status changes without storing every GPS ping. | Historical positions are unavailable. Cross-process changes can take up to the next three-second refresh to appear. |
+| Constrained AI tool selection | The server checks ownership, retrieves order facts and formats the answer. | Questions outside tracking and delay support may need clarification. Model outages fall back to local intent detection. |
 
 ## From payment to delivery
 
@@ -94,7 +133,7 @@ stateDiagram-v2
 | Failure | Authority and response | Regression coverage |
 |---|---|---|
 | Two workers see one job | Only the writer that still sees the original deadline can reserve. The unique live-offer index is a second check. | Multi-process dispatch |
-| Queue saturated with incompatible routes | Due-time ordering prevents repeat attempts from displacing older due work. Local availability changes invalidate stale misses. | [Two-area backlog](../tests/test_backlog.py) and [release race](../tests/test_regressions.py) |
+| Queue saturated with incompatible routes | Due-time ordering prevents repeat attempts from displacing older due work. Local availability changes invalidate stale misses. | [Two-area backlog](tests/test_backlog.py) and [release race](tests/test_regressions.py) |
 | Two claims see one offer | The first commit changes the slot state. Later claims receive 409. | Eight-way HTTP race |
 | Rider goes silent | Exclude at 60 s, revoke eligible uncollected assignments at 120 s, preserve confirmed custody | Stale recovery and live timers |
 | Process dies during claim | Transaction rolls back. Another worker can process persisted jobs. | Forced subprocess exit |
@@ -102,4 +141,4 @@ stateDiagram-v2
 | Missed status during disconnect | Reconnect with Last-Event-ID. Workflow events replay and GPS refreshes to the latest fix. | Reconnection test |
 | Model emits a bad call | Reject arguments and unknown tools. Execute the local plan or ask for clarification. | Scoped tool tests |
 
-See [dispatch tests](../tests/test_dispatch.py), [HTTP contract](../scripts/contract.py) and [extension tests](../tests/test_extensions.py).
+See [dispatch tests](tests/test_dispatch.py), [HTTP contract](scripts/contract.py) and [extension tests](tests/test_extensions.py).

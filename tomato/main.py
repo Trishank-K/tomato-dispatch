@@ -8,7 +8,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
@@ -43,9 +43,20 @@ app = FastAPI(
     title="Tomato Dispatch",
     version="1.0.0",
     lifespan=lifespan,
-    description="Payments, restaurant workflow, asynchronous rider dispatch and live delivery tracking. All amounts in integer minor units.",
+    description=(
+        "Payments, restaurant workflow, asynchronous rider dispatch and live delivery tracking. "
+        "All amounts are integer minor units.\n\n"
+        "On an evaluation instance, start with **POST /api/eval/actors**. "
+        "Copy a customer token into **Authorize**, then use the restaurant ID and "
+        "a new Idempotency-Key to create an order. Switch tokens to change roles."
+    ),
     responses={s: {"model": Failure} for s in (401, 403, 404, 409, 422, 429, 503)},
 )
+
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+async def home():
+    return RedirectResponse("/docs")
 
 
 def failure(status, code, message):

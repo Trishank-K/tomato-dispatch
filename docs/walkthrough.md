@@ -14,7 +14,7 @@ Run `uv run python -m scripts.rehearse`. The standalone client runs in a differe
 
 ## 2:00–3:00 · Explain the race
 
-Open [the sequence diagram](architecture.md#from-payment-to-delivery). The order has one live reservation. The slot counts against capacity as soon as the offer exists. A claim checks the server clock after acquiring the writer. Exactly one competing request can convert the offer. A late acceptance receives 409 even if the worker has not run yet.
+Open [the sequence diagram](../ARCHITECTURE.md#from-payment-to-delivery). The order has one live reservation. The slot counts against capacity as soon as the offer exists. A claim checks the server clock after acquiring the writer. Exactly one competing request can convert the offer. A late acceptance receives 409 even if the worker has not run yet.
 
 ## 3:00–4:00 · Show recovery and grounded support
 

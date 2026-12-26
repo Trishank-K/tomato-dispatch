@@ -2,7 +2,40 @@
 
 A single-city delivery backend with a durable dispatch queue, spatial rider search, signed payments, live SSE tracking and order support. FastAPI serves HTTP and SSE. A background consumer runs independently of request handlers. SQLite with WAL and R-tree keeps reservations, state transitions and queue operations in one transactional store.
 
-[Five-minute walkthrough](docs/walkthrough.md) · [Architecture diagrams](docs/architecture.md) · [Design decisions](docs/decisions.md) · [50,000-order results](docs/endurance.json)
+[Five-minute walkthrough](docs/walkthrough.md) · [Architecture and data model](ARCHITECTURE.md) · [Design decisions](docs/decisions.md) · [50,000-order results](docs/endurance.json)
+
+## Test logins
+
+Open the API base URL in a private browser window. It opens **/docs** without signing in. On a server with `ENABLE_EVAL=true`, expand **POST /api/eval/actors**, select **Try it out** and execute the example. This issues fresh 24-hour JWTs for disposable accounts. No shared password is needed.
+
+| Role | How to sign in | What to try |
+|---|---|---|
+| Customer | Paste `customers[0].token` into Swagger's **Authorize** dialog. | Create an order with a new `Idempotency-Key`, the returned restaurant ID and `total: 25000`. Read the order, track it or ask about delays. |
+| Restaurant | Switch to `restaurants[0].token`. | After a signed payment succeeds, mark the order ACCEPTED and then READY. |
+| Rider | Use the token and ID from the same entry in `riders`. | Send location updates, poll offers, accept within 30 seconds and report pickup and delivery. |
+| Admin | On the API host, run `uv run python -m tomato.security admin` against the same database. | Use the issued token at `/ops/` or in Swagger for protected metrics. Public provisioning excludes admins. |
+
+Use **Logout** in Swagger before changing roles. The [API guide](#api-guide) covers signed payment requests and streaming. For a complete scripted delivery, use the local walkthrough below. The [environment template](.env.example) lists the settings. Keep generated JWTs and private keys out of Git.
+
+## Feature status
+
+| Scope | Status | Evidence |
+|---|---|---|
+| M1–M2 · Roles, validation, order states and idempotency | Implemented | [API tests](tests/test_api.py) and [identity and pricing tests](tests/test_service.py) |
+| M3–M4 · GPS ingestion, offline detection, asynchronous dispatch and concurrency | Implemented | [Dispatch tests](tests/test_dispatch.py) and [backlog regression](tests/test_backlog.py) |
+| M5–M6 · Live SSE, ETA, payment verification and replay prevention | Implemented | [HTTP rehearsal](scripts/contract.py) and [500-stream check](scripts/fanout.py) |
+| M7 · Order support and operational delay reasons | Implemented with a local classifier and optional Ollama | [Tool tests](tests/test_extensions.py) and [recovery tests](tests/test_regressions.py) |
+| G1–G2 and bonuses · Race tests, simulator, batching, surge and rate limits | Implemented | [Simulator](scripts/simulate.py), [routes](tomato/routing.py) and [dispatch policy](tomato/dispatch.py) |
+| Optional operations dashboard | Implemented | [Desktop and mobile browser checks](scripts/browser_check.py) |
+
+## AI usage log
+
+| Date | AI assistance | Verification |
+|---|---|---|
+| 22–24 Dec 2026 | OpenAI Codex helped design the transactional queue, wrote backend modules and tests, reviewed concurrency failures, and implemented the dashboard, benchmarks and documentation. | Local HTTP rehearsals, competing worker processes, load simulations and Docker restart tests. |
+| 26 Dec 2026 | Codex reproduced scheduling starvation and inaccurate recovery explanations, implemented fixes, added browser and streaming checks, and prepared the submission documentation. | Two-area backlog, missed-wakeup race, recovery history, route comparison, 500 SSE streams and a 50,000-order service-layer audit. |
+
+At runtime, optional Qwen3 through Ollama selects among `get_tracking`, `classify_delay` and `clarify`. The backend binds the authenticated order through `get_order`, validates tool choices and renders facts from stored data. [Support code](tomato/support.py) and [model adapter](tomato/assistant.py) show the boundary.
 
 ## Try one delivery
 

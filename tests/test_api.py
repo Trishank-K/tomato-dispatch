@@ -15,7 +15,14 @@ from tomato.security import actor
 
 def test_docs_auth_validation_and_flag(api, monkeypatch):
     w = World(api)
-    assert api.get(str(api.base_url).split("/api")[0] + "/docs").status_code == 200
+    base = str(api.base_url).split("/api")[0]
+    for method in ("GET", "HEAD"):
+        response = api.request(method, base + "/", follow_redirects=True)
+        assert response.status_code == 200 and response.url.path == "/docs"
+    schema = api.get(base + "/openapi.json").json()
+    example = schema["components"]["schemas"]["Seed"]["examples"][0]
+    seeded = api.post("/eval/actors", json=example).raise_for_status().json()
+    assert all(seeded[role] for role in ("customers", "restaurants", "riders"))
     for res, code in [
         (api.get("/orders/x"), 401),
         (api.get("/orders/x", headers={"Authorization": "Bearer not.a.token"}), 401),
