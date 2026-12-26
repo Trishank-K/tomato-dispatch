@@ -30,6 +30,8 @@ docker network inspect tomato-net >/dev/null 2>&1 || docker network create tomat
 configure_proxy() {
   cat > Caddyfile.next <<EOF
 $alt, $host {
+  @studio path /studio/* /lab/state /lab/orders
+  encode @studio gzip
   request_body {
     max_size 1MB
   }
@@ -54,7 +56,8 @@ EOF
   fi
 }
 deploy_api() {
-  metadata tomato-source | base64 -d > source.tar.gz
+  # Split one base64 stream to stay under the metadata value size limit.
+  { metadata tomato-source; metadata tomato-source-tail; } | base64 -d > source.tar.gz
   echo "$digest  source.tar.gz" | sha256sum --check
   mkdir -p "release-$digest"
   (umask 022 && tar xzf source.tar.gz -C "release-$digest")

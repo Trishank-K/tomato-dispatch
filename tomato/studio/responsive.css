@@ -1,0 +1,471 @@
+@media (max-width: 1160px) {
+  .wrap {
+    width: 94%;
+  }
+  .top {
+    gap: 40px;
+  }
+  nav {
+    gap: 24px;
+  }
+  .stats,
+  .workspace {
+    gap: 13px;
+  }
+  .workspace {
+    grid-template-columns: minmax(0, 1fr) 350px;
+  }
+  .stat {
+    padding: 14px;
+    min-height: 102px;
+  }
+  .stat strong {
+    font-size: 30px;
+  }
+  .stat label {
+    font-size: 13px;
+  }
+  .sticker {
+    width: 66px;
+  }
+  .districts {
+    font-size: 16px;
+  }
+  .streetnames {
+    display: none;
+  }
+  .order {
+    padding: 12px 9px;
+    gap: 10px;
+  }
+  .ordertext strong {
+    font-size: 14px;
+  }
+  .dish {
+    width: 44px;
+    height: 44px;
+  }
+  .panelhead {
+    padding: 14px 17px;
+  }
+  .riderName {
+    min-width: 88px;
+  }
+  #riderCard {
+    gap: 9px;
+    padding: 10px;
+  }
+  .eta {
+    padding-left: 12px;
+    min-width: 60px;
+    margin-right: 3px;
+  }
+  #riderCard button {
+    padding: 10px;
+  }
+  .courier:not(.selected) span,
+  .shop:not(.selected) span {
+    width: 26px;
+    height: 26px;
+  }
+  .marker:not(.selected):not(.destination) .ico {
+    width: 16px;
+    height: 16px;
+  }
+}
+@media (max-width: 960px) {
+  .top {
+    gap: 25px;
+  }
+  nav {
+    gap: 17px;
+  }
+  nav a {
+    font-size: 13px;
+    gap: 6px;
+  }
+  .tools {
+    gap: 10px;
+  }
+  .brand {
+    font-size: 26px;
+  }
+  .brand img {
+    width: 30px;
+  }
+  .sticker {
+    width: 53px;
+  }
+  .workspace {
+    grid-template-columns: minmax(0, 1fr) 328px;
+  }
+  .time {
+    display: none;
+  }
+  .riderName {
+    min-width: 0;
+  }
+  .eta {
+    display: none;
+  }
+  .stat label {
+    font-size: 12px;
+  }
+  .order .dish {
+    width: 40px;
+    height: 40px;
+  }
+  .districts {
+    font-size: 18px;
+  }
+  .status {
+    font-size: 10.5px;
+  }
+}
+@media (max-width: 800px) {
+  .wrap {
+    width: 92%;
+  }
+  .top {
+    height: auto;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0;
+  }
+  .brand,
+  .tools {
+    height: 60px;
+  }
+  .brand {
+    font-size: 26px;
+  }
+  .brand img {
+    width: 31px;
+  }
+  nav {
+    grid-row: 2;
+    grid-column: 1/-1;
+    justify-content: space-between;
+    height: 43px;
+    gap: 10px;
+  }
+  nav a {
+    font-size: 13px;
+    gap: 6px;
+  }
+  nav .ico {
+    width: 16px;
+  }
+  .doc {
+    font-size: 12px;
+    padding: 7px 11px;
+  }
+  .tools {
+    gap: 8px;
+  }
+  .mast {
+    margin: 20px 0 16px;
+  }
+  .mast > div {
+    gap: 10px;
+  }
+  h1 {
+    font-size: 26px;
+    letter-spacing: -1px;
+  }
+  .stats {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 13px;
+  }
+  .stat {
+    min-height: 82px;
+    padding: 12px 16px;
+    border-radius: 14px;
+  }
+  .stat strong {
+    font-size: 26px;
+    margin-top: 3px;
+  }
+  .stat strong small {
+    font-size: 16px;
+  }
+  .sticker {
+    width: 62px;
+  }
+  .stat label {
+    font-size: 13px;
+  }
+  .workspace {
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .map {
+    height: clamp(358px, 68vw, 490px);
+  }
+  .queue {
+    height: 445px;
+  }
+  .eta {
+    display: block;
+  }
+  .footline {
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 17px 0;
+  }
+  .tiles {
+    grid-template-columns: 1fr;
+    gap: 11px;
+  }
+  .bench {
+    padding: 18px;
+  }
+  .tiles .bench {
+    margin: 0;
+  }
+  .order {
+    min-height: 78px;
+    padding: 11px 13px;
+    gap: 12px;
+  }
+  .order .dish {
+    width: 46px;
+    height: 46px;
+  }
+  .status {
+    font-size: 11.5px;
+  }
+  .ordertext strong {
+    font-size: 15px;
+  }
+  .mapkey {
+    font-size: 12px;
+    padding: 8px 10px;
+  }
+  .mapkey .ico {
+    width: 16px;
+    height: 16px;
+  }
+  #maptools {
+    top: 12px;
+    left: 12px;
+  }
+  #zooms {
+    right: 12px;
+    top: 12px;
+  }
+  #zooms button {
+    height: 33px;
+    width: 34px;
+  }
+  .shop.selected span,
+  .destination span {
+    width: 34px;
+    height: 34px;
+  }
+  .shop.selected .ico,
+  .destination .ico {
+    width: 18px;
+    height: 18px;
+  }
+  .courier.selected span {
+    width: 38px;
+    height: 38px;
+  }
+  .courier.selected .ico {
+    width: 23px;
+    height: 23px;
+  }
+}
+@media (max-width: 540px) {
+  .wrap {
+    width: calc(100% - 30px);
+  }
+  .top nav {
+    gap: 8px;
+  }
+  .top nav a {
+    font-size: 12.5px;
+    letter-spacing: -0.1px;
+  }
+  .mast {
+    gap: 5px;
+  }
+  .mast > div:first-child {
+    display: grid;
+    gap: 4px;
+  }
+  h1 {
+    font-size: 23px;
+  }
+  .badge,
+  .badge.live {
+    padding: 0 2px;
+    background: none;
+    font-size: 11px;
+  }
+  .primary {
+    padding: 10px 13px;
+    font-size: 13px;
+    min-height: 39px;
+  }
+  .stat {
+    min-height: 76px;
+    padding: 10px 11px;
+  }
+  .stat label {
+    font-size: 12px;
+  }
+  .stat strong {
+    font-size: 24px;
+  }
+  .sticker {
+    width: 47px;
+  }
+  .stats {
+    gap: 8px;
+  }
+  .map {
+    height: 366px;
+  }
+  .districts {
+    font-size: 20px;
+    letter-spacing: 1px;
+  }
+  .streetnames {
+    display: none;
+  }
+  #riderCard {
+    width: calc(100% - 18px);
+    max-width: none;
+    bottom: 9px;
+    gap: 8px;
+    border-radius: 12px;
+    padding: 9px;
+  }
+  #riderCard strong {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  #riderCard small {
+    font-size: 10.5px;
+  }
+  #riderCard .avatar {
+    width: 33px;
+    height: 33px;
+  }
+  #riderCard .dish {
+    width: 32px;
+    height: 32px;
+  }
+  #riderCard button {
+    margin-left: auto;
+    padding: 9px;
+    font-size: 12px;
+    gap: 4px;
+    min-height: 35px;
+  }
+  #riderCard button .ico {
+    height: 14px;
+    width: 14px;
+  }
+  #riderCard .eta {
+    min-width: 50px;
+    padding-left: 9px;
+  }
+  .footline {
+    justify-content: center;
+  }
+  .panelhead {
+    min-height: 57px;
+    padding: 11px 13px;
+  }
+  .event {
+    margin: 0 13px;
+    gap: 8px;
+  }
+  .event strong {
+    font-size: 13px;
+  }
+  #detail {
+    padding: 18px;
+  }
+  .panelhead h2 {
+    font-size: 17px;
+  }
+  .marker:not(.selected):not(.destination) span {
+    width: 22px;
+    height: 22px;
+    border-width: 1.5px;
+  }
+  .marker:not(.selected):not(.destination) .ico {
+    width: 14px;
+    height: 14px;
+  }
+  .shop:not(.selected) span {
+    border-radius: 7px;
+  }
+  .courier.selected span {
+    width: 34px;
+    height: 34px;
+    box-shadow:
+      0 0 0 5px #ff4c3029,
+      0 0 0 10px #ff442214;
+  }
+  .courier.selected .ico {
+    width: 20px;
+    height: 20px;
+  }
+  .ordertext strong {
+    font-size: 14px;
+  }
+  .order {
+    padding: 10px 8px;
+  }
+  .meta {
+    font-size: 11.5px;
+  }
+  .order .dish {
+    width: 40px;
+    height: 40px;
+  }
+}
+@media (max-width: 390px) {
+  #riderCard .eta {
+    display: none;
+  }
+  nav .ico {
+    display: none;
+  }
+  .sticker {
+    width: 43px;
+  }
+  .order {
+    gap: 7px;
+  }
+  .stat {
+    padding: 10px;
+  }
+  .meta em,
+  .meta i {
+    display: none;
+  }
+  .order .status {
+    font-size: 10px;
+  }
+  .mast h1 {
+    font-size: 21px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *:before,
+  *:after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

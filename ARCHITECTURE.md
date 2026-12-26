@@ -4,10 +4,15 @@
 
 ## Runtime
 
-One process serves API traffic and owns a background consumer. The queue and reservations are durable. The notification cache is disposable.
+One process serves evaluator API traffic and owns a background consumer. The queue and reservations are durable. The notification cache is disposable.
+
+The public homepage runs a shared simulation. The first visitor to `/lab/state` starts a loopback-only process with the same API and worker, new signing keys, a temporary SQLite file and synthetic actors. The web client receives a bounded projection, never the actor tokens. The demo driver sends signed mock payments, races two HTTP accepts per offer and reports the returned status codes. It forwards customer SSE and support queries for known demo orders only. The demo process exits after 90 seconds without viewers or after 12 hours of continuous use. The two services share CPU and the optional model, so load can affect latency even though reservations are separate.
 
 ```mermaid
 flowchart LR
+  Visitor[Public demo] -->|/lab| Driver[Simulation driver]
+  Driver -->|Loopback HTTP| Sandbox[Disposable API and worker]
+  Sandbox --> Temp[(Temporary database)]
   C[Customer] -->|JWT + idempotency key| O[Orders]
   R[Restaurant] -->|Menu and status| O
   P[Mock payment provider] -->|Signed raw bytes| W[Webhook]

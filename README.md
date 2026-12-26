@@ -1,6 +1,6 @@
 # Tomato Dispatch
 
-[Live evaluation API](https://tomato.trishank.me/) · [Swagger UI](https://tomato.trishank.me/docs) · [Health check](https://tomato.trishank.me/health)
+[Live dispatch demo](https://tomato.trishank.me/) · [Swagger UI](https://tomato.trishank.me/docs) · [Health check](https://tomato.trishank.me/health)
 
 A single-city delivery backend with a durable dispatch queue, spatial rider search, signed payments, live SSE tracking and order support. FastAPI serves HTTP and SSE. A background consumer runs independently of request handlers. SQLite with WAL and R-tree keeps reservations, state transitions and queue operations in one transactional store.
 
@@ -8,7 +8,9 @@ A single-city delivery backend with a durable dispatch queue, spatial rider sear
 
 ## Test logins
 
-Open the API base URL in a private browser window. It opens **/docs** without signing in. On a server with `ENABLE_EVAL=true`, expand **POST /api/eval/actors**, select **Try it out** and execute the example. This issues fresh 24-hour JWTs for disposable accounts. No shared password is needed.
+Open the base URL in a private browser window for the **live demo**. Select **New order** to simulate a delivery or use **Benchmarks → Run a claim race** to watch two concurrent accepts. Select **Track order** for the customer's live status, ETA and support tools. The map is an original, schematic illustration of Bengaluru with accelerated travel. ETAs use ordinary riding speed.
+
+Use **API docs** or open **/docs** directly for the evaluator API. On a server with `ENABLE_EVAL=true`, expand **POST /api/eval/actors**, select **Try it out** and execute the example. This issues fresh 24-hour JWTs for disposable accounts. No shared password is needed. The demo runs against a separate temporary database. Its orders and riders never enter the evaluation queue.
 
 | Role | How to sign in | What to try |
 |---|---|---|
@@ -29,6 +31,7 @@ Use **Logout** in Swagger before changing roles. The [API guide](#api-guide) cov
 | M7 · Order support and operational delay reasons | Implemented with a local classifier and optional Ollama | [Tool tests](tests/test_extensions.py) and [recovery tests](tests/test_regressions.py) |
 | G1–G2 and bonuses · Race tests, simulator, batching, surge and rate limits | Implemented | [Simulator](scripts/simulate.py), [routes](tomato/routing.py) and [dispatch policy](tomato/dispatch.py) |
 | Optional operations dashboard | Implemented | [Desktop and mobile browser checks](scripts/browser_check.py) |
+| Public interactive demo | Implemented | [Web client](tomato/studio) and [isolation test](tests/test_showcase.py) |
 
 ## AI usage log
 
@@ -37,6 +40,7 @@ Use **Logout** in Swagger before changing roles. The [API guide](#api-guide) cov
 | 22–24 Dec 2026 | OpenAI Codex helped design the transactional queue, wrote backend modules and tests, reviewed concurrency failures, and implemented the dashboard, benchmarks and documentation. | Local HTTP rehearsals, competing worker processes, load simulations and Docker restart tests. |
 | 26 Dec 2026 | Codex reproduced scheduling starvation and inaccurate recovery explanations, implemented fixes, added browser and streaming checks, and prepared the submission documentation. | Two-area backlog, missed-wakeup race, recovery history, route comparison, 500 SSE streams and a 50,000-order service-layer audit. |
 | 26 Dec 2026 | Codex configured Compute Engine, TLS and a hosted contract test. | Private Brave window, live order lifecycle, model tool calls and a 300-order run against the HTTPS endpoint. |
+| 26 Dec 2026 | Codex implemented the public map, illustrated interface, isolated demo process and proxy timeout fix. | Order creation, competing accepts, customer tracking and support in desktop and mobile layouts. |
 
 At runtime, optional Qwen3 through Ollama selects among `get_tracking`, `classify_delay` and `clarify`. The backend binds the authenticated order through `get_order`, validates tool choices and renders facts from stored data. [Support code](tomato/support.py) and [model adapter](tomato/assistant.py) show the boundary.
 

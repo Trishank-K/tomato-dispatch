@@ -4,6 +4,8 @@
 !tomato/*.sql
 !tomato/web/
 !tomato/web/**
+!tomato/studio/
+!tomato/studio/**
 !pyproject.toml
 !uv.lock
 **/__pycache__

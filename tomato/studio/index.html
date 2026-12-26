@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#fafaf8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'"
+    />
+    <title>Tomato · Live dispatch</title>
+    <link rel="icon" href="/studio/mark.svg" />
+    <link
+      rel="preload"
+      href="/studio/dm.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/studio/style.css" />
+    <link rel="stylesheet" href="/studio/responsive.css" />
+    <script type="module" src="/studio/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap top">
+        <a class="brand" href="#dispatch" aria-label="Tomato home"
+          ><img src="/studio/mark.svg" alt="" />tomato</a
+        >
+        <nav aria-label="Dashboard">
+          <a href="#dispatch" data-tab="dispatch"
+            ><i data-icon="map"></i>Live dispatch</a
+          >
+          <a href="#activity" data-tab="activity"
+            ><i data-icon="pulse"></i>Activity</a
+          >
+          <a href="#benchmarks" data-tab="benchmarks"
+            ><i data-icon="chart"></i>Benchmarks</a
+          >
+        </nav>
+        <div class="tools">
+          <a class="doc" href="/docs" target="_blank" rel="noopener"
+            >API docs <i data-icon="out"></i
+          ></a>
+          <button
+            id="help"
+            class="square"
+            title="How this demo works"
+            aria-label="How this demo works"
+          >
+            <i data-icon="help"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="mast">
+        <div>
+          <h1 id="heading">Dispatch overview</h1>
+          <span id="connection" class="badge"><b></b>Connecting</span>
+        </div>
+        <div class="actions">
+          <span class="time"
+            ><i data-icon="pin"></i>Bengaluru <span id="clock"></span
+          ></span>
+          <button id="new" class="primary" disabled>
+            <i data-icon="plus"></i>New order
+          </button>
+        </div>
+      </section>
+      <div id="offline" hidden role="status"></div>
+      <section id="dispatch">
+        <div class="stats" id="stats"></div>
+        <div class="workspace">
+          <section
+            class="map panel"
+            id="map"
+            aria-label="Illustrated map of the demo fleet"
+          >
+            <div class="viewport" id="viewport">
+              <div id="city">
+                <svg
+                  id="roads"
+                  viewBox="0 0 1000 640"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                ></svg>
+                <div id="markers"></div>
+              </div>
+            </div>
+            <div id="maptools">
+              <button class="mapkey" id="layers" aria-expanded="false">
+                <i data-icon="layers"></i>Map layers<i data-icon="down"></i>
+              </button>
+              <div id="layerMenu" class="float" hidden></div>
+            </div>
+            <div id="zooms" class="float">
+              <button id="zoomin" aria-label="Zoom in">
+                <i data-icon="plus"></i></button
+              ><button id="zoomout" aria-label="Zoom out">
+                <i data-icon="minus"></i></button
+              ><button id="reset" aria-label="Recenter map">
+                <i data-icon="target"></i>
+              </button>
+            </div>
+            <div id="loading">
+              <img src="/studio/mark.svg" alt="" />Starting the demo fleet…
+            </div>
+            <div id="riderCard" class="float" hidden></div>
+          </section>
+          <aside class="panel queue">
+            <div class="panelhead">
+              <h2>Active orders <span id="count"></span></h2>
+              <div>
+                <button id="search" class="square" aria-label="Search orders">
+                  <i data-icon="search"></i></button
+                ><button
+                  class="square"
+                  id="filter"
+                  aria-label="Filter orders"
+                  aria-expanded="false"
+                >
+                  <i data-icon="filter"></i>
+                </button>
+              </div>
+            </div>
+            <div id="finder" hidden>
+              <input
+                id="query"
+                type="search"
+                placeholder="Order, rider or restaurant"
+                aria-label="Search by order, rider or restaurant"
+              />
+            </div>
+            <div class="float" id="filters" hidden></div>
+            <div id="orders" tabindex="0" aria-label="Active orders"></div>
+          </aside>
+        </div>
+        <div class="footline">
+          <span
+            ><span class="key riderKey"></span>Rider
+            <span class="key shopKey"></span>Restaurant
+            <span class="key homeKey"></span>Drop-off</span
+          ><button id="about">
+            <i data-icon="info"></i>Simulation · Accelerated travel
+          </button>
+        </div>
+        <section class="panel events">
+          <div class="panelhead">
+            <h2>Recent activity</h2>
+            <a href="#activity">View all <i data-icon="arrow"></i></a>
+          </div>
+          <div id="recent"></div>
+        </section>
+      </section>
+      <section id="activity" hidden></section>
+      <section id="benchmarks" hidden></section>
+    </main>
+    <dialog id="dialog" aria-labelledby="dialogTitle">
+      <div class="panelhead">
+        <h2 id="dialogTitle"></h2>
+        <button class="square" id="close" aria-label="Close">
+          <i data-icon="x"></i>
+        </button>
+      </div>
+      <div id="detail"></div>
+    </dialog>
+    <div role="status" id="toast" hidden></div>
+  </body>
+</html>

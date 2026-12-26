@@ -11,7 +11,8 @@ set -euo pipefail
 work=$(mktemp -d)
 git archive --format=tar.gz -o "$work/api.tar.gz" HEAD Dockerfile .dockerignore pyproject.toml uv.lock tomato
 base64 -w0 "$work/api.tar.gz" > "$work/source.b64"
-test "$(wc -c < "$work/source.b64")" -lt 262144
+test "$(wc -c < "$work/source.b64")" -lt 490000
+split -n 2 "$work/source.b64" "$work/part-"
 digest=$(sha256sum "$work/api.tar.gz" | cut -d' ' -f1)
 bash -n deploy/gce-startup.sh
 ```
@@ -25,7 +26,7 @@ gcloud compute instances create tomato-api --project="$PROJECT" \
   --boot-disk-size=30GB --boot-disk-type=pd-balanced \
   --no-service-account --no-scopes --subnet="$SUBNET" \
   --network-tier=STANDARD --address="$IP" --tags=tomato-web \
-  --metadata-from-file="startup-script=deploy/gce-startup.sh,tomato-source=$work/source.b64" \
+  --metadata-from-file="startup-script=deploy/gce-startup.sh,tomato-source=$work/part-aa,tomato-source-tail=$work/part-ab" \
   --metadata="block-project-ssh-keys=true,tomato-domain=$DOMAIN,tomato-alternate=$ALTERNATE,tomato-sha256=$digest" \
   --termination-time="$STOP_AT" --instance-termination-action=STOP
 ```

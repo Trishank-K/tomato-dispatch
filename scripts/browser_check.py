@@ -80,6 +80,24 @@ def check():
                 assert not errors, errors
                 page.click("#logout")
                 expect(page.locator("#login")).to_be_visible()
+                page.goto(base + "/")
+                expect(page.locator("#riderCard button")).to_be_visible(timeout=30000)
+                assert page.evaluate("document.body.scrollWidth") <= width
+                page.click("#new")
+                page.select_option("#mode", "race")
+                page.click("#submitOrder")
+                expect(page.locator("#proof .ok")).to_contain_text("200", timeout=30000)
+                expect(page.locator("#proof .reject")).to_contain_text("409")
+                page.click(".asks button:first-child")
+                expect(page.locator("#answer")).to_contain_text(
+                    "get_tracking", timeout=15000
+                )
+                page.click("#close")
+                page.click('[data-tab="activity"]')
+                expect(page.locator("#allEvents")).to_contain_text("Rider assigned")
+                page.click('[data-tab="benchmarks"]')
+                expect(page.locator("#race")).to_be_visible()
+                assert not errors, errors
                 page.close()
                 print("Dashboard passed at width", width)
         finally:

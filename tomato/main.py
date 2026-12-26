@@ -8,11 +8,11 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
-from . import board, dispatch, operations, orders, support, tracking
+from . import board, dispatch, operations, orders, showcase, support, tracking
 from .db import initialize, transaction
 from .models import Actors, Failure, Seed
 from .security import Problem, actor, enabled, key, limits, require, webhook_key
@@ -31,10 +31,12 @@ async def lifespan(app):
         target=dispatch.work, args=(stop,), daemon=True, name="dispatch"
     )
     app.state.worker = worker
+    app.state.city = showcase.City()
     worker.start()
     try:
         yield
     finally:
+        await app.state.city.close()
         stop.set()
         worker.join(timeout=12)
 
@@ -56,7 +58,10 @@ app = FastAPI(
 
 @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
 async def home():
-    return RedirectResponse("/docs")
+    return FileResponse(
+        Path(__file__).with_name("studio") / "index.html",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 def failure(status, code, message):
@@ -138,6 +143,10 @@ def seed(body: Seed, request: Request):
 for module in (orders, tracking, support, operations, board):
     app.include_router(module.router, prefix="/api")
 
+app.include_router(showcase.router)
+app.mount(
+    "/studio", StaticFiles(directory=Path(__file__).with_name("studio")), name="studio"
+)
 app.mount(
     "/ops",
     StaticFiles(directory=Path(__file__).with_name("web"), html=True),
