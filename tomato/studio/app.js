@@ -621,7 +621,12 @@ function updateOrder() {
         .join("") +
       '</div><div class="hor hint"><small>Paid</small><small>Assigned</small><small>Picked up</small><small>Delivered</small></div>',
   );
-  if (o.status === "DELIVERED") $("locate").hidden = true;
+  if (o.status === "DELIVERED") {
+    $("locate").hidden = true;
+    $("stream").textContent = "Delivery confirmed";
+    const answer = $("answer");
+    if (answer.dataset.status !== "DELIVERED") answer.textContent = "";
+  }
   html(
     $("proof"),
     o.claims.length
@@ -683,9 +688,9 @@ function openOrder(id, race = false) {
         finish(order);
         syncOrders();
       }
-      $("stream").textContent = "Delivery confirmed";
       return;
     }
+    if (byId(id)?.status === "DELIVERED") return;
     $("eta").textContent = frame.rider_id ? eta(frame.eta_seconds) : "";
     let message = "Finding a rider";
     if (frame.status === "ACCEPTED") message = "Kitchen preparing order";
@@ -695,7 +700,8 @@ function openOrder(id, race = false) {
     $("stream").textContent = "Live tracking · " + message;
   };
   stream.onerror = () => {
-    if (feed === stream) $("stream").textContent = "Reconnecting to tracking…";
+    if (feed === stream && byId(id)?.status !== "DELIVERED")
+      $("stream").textContent = "Reconnecting to tracking…";
   };
   const form = $("ask");
   form.onsubmit = async (e) => {
@@ -704,9 +710,15 @@ function openOrder(id, race = false) {
     if (!question || form.busy) return;
     form.busy = true;
     const answer = $("answer");
+    answer.dataset.status = byId(id)?.status;
     answer.textContent = "Checking the order…";
     try {
       const res = await api("orders/" + id + "/ask", { question });
+      if (byId(id)?.status === "DELIVERED" && res.status !== "DELIVERED") {
+        answer.textContent = "";
+        return;
+      }
+      answer.dataset.status = res.status;
       answer.textContent = res.answer
         .replace(id, "#" + o.number)
         .replace("is PICKED_UP", "is on the way")

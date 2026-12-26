@@ -148,6 +148,7 @@ def check():
                 expect(page.locator("#summary .status")).to_have_text("Delivered")
                 expect(page.locator("#summary .hit")).to_have_count(4)
                 expect(page.locator("#eta")).to_be_empty()
+                expect(page.locator("#answer")).to_be_empty()
                 page.wait_for_event(
                     "response", predicate=lambda r: r.url.endswith("/lab/state")
                 )
