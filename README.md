@@ -1,6 +1,6 @@
 # Tomato Dispatch
 
-[Live evaluation API](https://tomato.35-207-224-240.sslip.io/) · [Swagger UI](https://tomato.35-207-224-240.sslip.io/docs) · [Health check](https://tomato.35-207-224-240.sslip.io/health)
+[Live evaluation API](https://tomato.trishank.me/) · [Swagger UI](https://tomato.trishank.me/docs) · [Health check](https://tomato.trishank.me/health)
 
 A single-city delivery backend with a durable dispatch queue, spatial rider search, signed payments, live SSE tracking and order support. FastAPI serves HTTP and SSE. A background consumer runs independently of request handlers. SQLite with WAL and R-tree keeps reservations, state transitions and queue operations in one transactional store.
 
