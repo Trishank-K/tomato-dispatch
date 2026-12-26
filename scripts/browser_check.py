@@ -1,0 +1,90 @@
+"""Headless Chromium regression for the protected console and its live route."""
+
+import httpx
+from playwright.sync_api import expect, sync_playwright
+
+from scripts.sandbox import sandbox
+from scripts.simulate import auth
+from tests.helpers import World
+from tomato.db import transaction
+from tomato.security import actor
+
+
+def check():
+    with (
+        sandbox() as base,
+        httpx.Client(base_url=base + "/api", trust_env=False) as api,
+        sync_playwright() as pw,
+    ):
+        world = World(api, 1)
+        rider = world.riders[0]
+        first = world.ready()
+        world.accept(rider, world.wait(rider)[0]).raise_for_status()
+        second = (
+            api.post(
+                "/orders",
+                headers={**auth(world.customer), "Idempotency-Key": "batch"},
+                json={
+                    "restaurant_id": world.shop["id"],
+                    "dropoff": {"lat": 12.01, "lng": 77},
+                    "total": 300,
+                },
+            )
+            .raise_for_status()
+            .json()["id"]
+        )
+        world.pay(world.payment(second)).raise_for_status()
+        for status in ("ACCEPTED", "READY"):
+            world.change(second, status).raise_for_status()
+        world.accept(rider, world.wait(rider)[0]).raise_for_status()
+        with transaction() as db:
+            admin = actor(db, "admin", 12, 77)
+        route = (
+            api.get("/riders/" + rider["id"] + "/route", headers=auth(rider))
+            .raise_for_status()
+            .json()["stops"]
+        )
+        board = api.get("/admin/board", headers=auth(admin)).raise_for_status().json()
+        assert route == board["routes"][rider["id"]]
+        assert route[-1]["order_id"] == first and route[-2]["order_id"] == second
+        assert board["orders"][0]["additional_seconds"] > 0
+        browser = pw.chromium.launch()
+        try:
+            for width in [1440, 390]:
+                page = browser.new_page(viewport={"width": width, "height": 850})
+                errors = []
+                page.on(
+                    "pageerror", lambda error, errors=errors: errors.append(str(error))
+                )
+                page.goto(base + "/ops/")
+                page.fill("#token", world.customer["token"])
+                page.click("#login button")
+                expect(page.locator("#authError")).to_contain_text("admin")
+                page.fill("#token", admin["token"])
+                page.click("#login button")
+                page.click(f'[data-oid="{first}"]')
+                expect(page.locator("#itinerary li")).to_have_count(4)
+                for li, stop in zip(page.locator("#itinerary li").all(), route):
+                    expect(li).to_contain_text(stop["order_id"][:6].upper())
+                expect(page.locator("#focus")).to_contain_text("Batch adds")
+                page.click("#plus")
+                page.click("#reset")
+                page.click('[data-filter="trip"]')
+                expect(page.locator("#list")).to_contain_text("No orders")
+                page.click('[data-page="fleet"]')
+                page.fill("#search", rider["id"])
+                page.click("[data-rid]")
+                expect(page.locator("#itinerary li")).to_have_count(4)
+                page.click('[data-page="activity"]')
+                expect(page.locator("#eventRows")).to_contain_text("Rider assigned")
+                assert not errors, errors
+                page.click("#logout")
+                expect(page.locator("#login")).to_be_visible()
+                page.close()
+                print("Dashboard passed at width", width)
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    check()

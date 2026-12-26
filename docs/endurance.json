@@ -6,17 +6,17 @@
   "orders": 50000,
   "wave": 25,
   "riders": 100,
-  "elapsed_s": 237.248,
-  "orders_per_second": 210.75,
-  "location_writes": 4700,
+  "elapsed_s": 824.525,
+  "orders_per_second": 60.64,
+  "location_writes": 15000,
   "peak_load": 2,
   "offer_ms": {
-    "50": 28.59,
-    "95": 94.16,
-    "99": 177.72,
-    "100": 297.77
+    "50": 102.02,
+    "95": 367.71,
+    "99": 578.87,
+    "100": 1290.52
   },
-  "database_bytes": 104562688,
+  "database_bytes": 107728896,
   "checks": {
     "delivered": 50000,
     "payments": 50000,
@@ -31,53 +31,53 @@
   "windows": [
     {
       "completed": 5000,
-      "seconds": 14.683,
-      "p95_offer_ms": 31.69
+      "seconds": 18.708,
+      "p95_offer_ms": 70.98
     },
     {
       "completed": 10000,
-      "seconds": 24.792,
-      "p95_offer_ms": 94.16
+      "seconds": 25.077,
+      "p95_offer_ms": 99.87
     },
     {
       "completed": 15000,
-      "seconds": 21.019,
-      "p95_offer_ms": 77.37
+      "seconds": 22.3,
+      "p95_offer_ms": 93.36
     },
     {
       "completed": 20000,
-      "seconds": 17.81,
-      "p95_offer_ms": 38.99
+      "seconds": 22.794,
+      "p95_offer_ms": 61.52
     },
     {
       "completed": 25000,
-      "seconds": 17.926,
-      "p95_offer_ms": 53.14
+      "seconds": 27.989,
+      "p95_offer_ms": 117.1
     },
     {
       "completed": 30000,
-      "seconds": 24.202,
-      "p95_offer_ms": 66.13
+      "seconds": 140.288,
+      "p95_offer_ms": 520.87
     },
     {
       "completed": 35000,
-      "seconds": 27.134,
-      "p95_offer_ms": 81.99
+      "seconds": 160.639,
+      "p95_offer_ms": 479.26
     },
     {
       "completed": 40000,
-      "seconds": 21.023,
-      "p95_offer_ms": 62.11
+      "seconds": 152.333,
+      "p95_offer_ms": 492.88
     },
     {
       "completed": 45000,
-      "seconds": 17.928,
-      "p95_offer_ms": 42.53
+      "seconds": 143.494,
+      "p95_offer_ms": 419.45
     },
     {
       "completed": 50000,
-      "seconds": 50.728,
-      "p95_offer_ms": 201.72
+      "seconds": 110.9,
+      "p95_offer_ms": 300.41
     }
   ]
 }

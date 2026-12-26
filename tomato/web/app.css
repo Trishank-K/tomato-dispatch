@@ -645,3 +645,39 @@ footer {
     transition: none;
   }
 }
+
+#itinerary:not([hidden]) {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 10px 14px;
+  list-style: none;
+  margin: 0;
+  border-top: 1px solid var(--line);
+  flex: none;
+}
+#itinerary li {
+  font-size: 12px;
+  background: #eef2f1;
+  padding: 6px 10px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+#itinerary li.current {
+  color: #a52819;
+  background: #fff0ed;
+}
+#itinerary b {
+  margin-right: 4px;
+}
+#matches {
+  color: #627572;
+  font-size: 12px;
+}
+.pin[id^="stop-"] {
+  width: auto;
+  min-width: 28px;
+  padding: 0 5px;
+  font-weight: 700;
+  font-size: 12px;
+}

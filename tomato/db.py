@@ -6,8 +6,11 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+from .routing import distance
+
 _local = threading.local()
 _writer = threading.Lock()
+SURGE_KM = 10
 OFFLINE = 60
 OFFER_TTL = 30
 
@@ -24,6 +27,7 @@ def connection():
             path, isolation_level=None, timeout=10, check_same_thread=False
         )
         db.row_factory = sqlite3.Row
+        db.create_function("local_km", 4, distance, deterministic=True)
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA synchronous=FULL")
         _local.db, _local.path = db, path
@@ -35,11 +39,14 @@ def initialize():
     db.execute("PRAGMA journal_mode=WAL")
     with transaction():
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version > 1:
+        if version > 2:
             raise RuntimeError("Database requires a newer server")
-        if version == 0:
+        if version < 2:
             # executescript commits an open transaction on some Python versions.
-            for name in ("schema.sql", "001.sql"):
+            migrations = (
+                ["002.sql"] if version else ["schema.sql", "001.sql", "002.sql"]
+            )
+            for name in migrations:
                 sql = ""
                 for line in Path(__file__).with_name(name).read_text().splitlines(True):
                     sql += line
@@ -48,7 +55,7 @@ def initialize():
                         sql = ""
                 if sql.strip():
                     raise RuntimeError(f"Incomplete migration in {name}")
-            db.execute("PRAGMA user_version=1")
+            db.execute("PRAGMA user_version=2")
 
 
 def close_connection():
@@ -83,15 +90,46 @@ def changed(*ids):
     _local.changes.update(i for i in ids if i)
 
 
+def available(db, rider, now):
+    """Publish new supply in the transaction releasing the slot or updating GPS."""
+    fix = db.execute(
+        "SELECT lat,lng FROM fixes WHERE rider=? AND seen>?", (rider, now - OFFLINE)
+    ).fetchone()
+    if not fix:
+        return
+    db.execute(
+        "INSERT OR REPLACE INTO availability(rider,lat,lng) VALUES(?,?,?)",
+        (rider, *fix),
+    )
+    # Only sleeping jobs can be accelerated. Never postpone an already-due job.
+    db.execute(
+        """UPDATE jobs SET waiting=0,due=?,misses=0
+       WHERE waiting=1 AND due>? AND EXISTS (
+         SELECT 1 FROM orders o JOIN actors a ON a.id=o.restaurant
+         WHERE o.id=jobs.order_id AND a.lat BETWEEN ? AND ?
+         AND local_km(a.lat,a.lng,?,?)<=?)""",
+        (now, now, fix[0] - 0.1, fix[0] + 0.1, *fix, SURGE_KM),
+    )
+
+
 def ping(db, rider, lat, lng):
     seen = time.time()
-    previous = db.execute("SELECT seen FROM fixes WHERE rider=?", (rider,)).fetchone()
-    if previous and previous[0] <= seen - OFFLINE:
-        db.execute("UPDATE jobs SET waiting=0,due=? WHERE waiting=1", (seen,))
+    previous = db.execute(
+        """SELECT f.seen,a.lat,a.lng FROM fixes f
+        LEFT JOIN availability a ON a.rider=f.rider WHERE f.rider=?""",
+        (rider,),
+    ).fetchone()
     changed(rider)
     db.execute(
         """INSERT INTO fixes(rider,lat,lng,seen) VALUES(?,?,?,?)
         ON CONFLICT(rider) DO UPDATE SET lat=excluded.lat,lng=excluded.lng,seen=excluded.seen""",
         (rider, lat, lng, seen),
     )
+    if (
+        not previous
+        or previous[0] <= seen - OFFLINE
+        or previous[1] is None
+        or distance(lat, lng, previous[1], previous[2]) >= 0.1
+    ):
+        available(db, rider, seen)
     return seen

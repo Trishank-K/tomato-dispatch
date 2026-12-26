@@ -6,7 +6,7 @@ Run `uv sync --locked` and `uv run python -m scripts.configure`. Keep the existi
 
 ## 0:00–1:00 · Follow a rider
 
-Open [the demo city](http://127.0.0.1:8010/ops/?demo=1). Select an active order. The rider, pickup and remaining destination are plotted from the current API state. The dashed line represents stop order and direct distances. Streets are illustrative. Zoom, drag, then fit the fleet. Open Fleet, search a rider and inspect reserved and occupied slots. Pause freezes the view while the city continues running. The activity tab shows committed events.
+Open [the demo city](http://127.0.0.1:8010/ops/?demo=1). Select an active order. The rider, pickup and remaining destination are plotted from the current API state. The dashed line follows the optimized stop sequence. For a batch, scroll the numbered strip to compare both deliveries and the selected order's additional travel time. Shared coordinates carry multiple stop numbers. Streets are illustrative. Zoom, drag, then fit the fleet. Open Fleet, search a rider and inspect reserved and occupied slots. Pause freezes the view while the city continues running. The activity tab shows committed events.
 
 ## 1:00–2:00 · Challenge the API
 
@@ -22,7 +22,7 @@ Run `uv run python -m scripts.walkthrough` for the API and SSE trace. If local O
 
 ## 4:00–5:00 · Defend the measurements
 
-Open [the volume report](endurance.json). Explain the serial service-layer workload and its exclusions. Contrast this with the real HTTP simulator, including the case with ten single-slot riders. Show [the database schema](../tomato/schema.sql), [recovery migration](../tomato/001.sql) and [failure tests](../tests/test_dispatch.py). The one-writer design and local capacity policy are deliberate limits.
+Open [the volume report](endurance.json). Explain the serial service-layer workload and its exclusions. Contrast this with the real HTTP simulator, including the case with ten single-slot riders. Run `uv run python -m pytest -q -s tests/test_backlog.py` to verify that 200 incompatible jobs cannot monopolize dispatch while a rider waits in a second neighborhood. Show [the database schema](../tomato/schema.sql), [recovery migration](../tomato/001.sql) and [failure tests](../tests/test_dispatch.py). The one-writer design and local capacity policy are deliberate limits.
 
 ## Optional operator drill
 

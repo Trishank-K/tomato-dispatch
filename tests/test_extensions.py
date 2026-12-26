@@ -111,6 +111,18 @@ def test_board_totals_cover_more_than_the_display_limits(api):
         w.create().raise_for_status()
     data = api.get("/admin/board", headers=auth(operator)).raise_for_status().json()
     assert len(data["orders"]) == 150 and len(data["fleet"]) == 500
+    with transaction(False) as db:
+        last = db.execute("SELECT max(rider) FROM fixes").fetchone()[0]
+    assert last not in {r["id"] for r in data["fleet"]}
+    result = api.get(
+        "/admin/board", params={"search": last}, headers=auth(operator)
+    ).json()
+    assert result["fleet_matches"] == 1 and result["fleet"][0]["id"] == last
+    assert result["totals"] == data["totals"]
+    focused = api.get(
+        "/admin/board", params={"focus": last}, headers=auth(operator)
+    ).json()
+    assert len(focused["fleet"]) == 500 and focused["fleet"][0]["id"] == last
     assert data["totals"] == {
         "active": 151,
         "in_transit": 0,

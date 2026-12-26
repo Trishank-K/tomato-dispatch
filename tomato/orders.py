@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from .db import OFFER_TTL, OFFLINE, changed, ping, transaction, uid
+from .db import OFFER_TTL, OFFLINE, available, changed, ping, transaction, uid
 from .models import (
     Change,
     Create,
@@ -228,10 +228,12 @@ def transition(id: str, body: Change, user: User):
             )
             db.execute("DELETE FROM jobs WHERE order_id=?", (id,))
             db.execute("DELETE FROM dead_letters WHERE order_id=?", (id,))
-            db.execute(
-                "UPDATE offers SET state='CLOSED' WHERE order_id=? AND state IN ('PENDING','ASSIGNED')",
+            released = db.execute(
+                "UPDATE offers SET state='CLOSED' WHERE order_id=? AND state IN ('PENDING','ASSIGNED') RETURNING rider",
                 (id,),
-            )
+            ).fetchone()
+            if released:
+                available(db, released[0], time.time())
         else:
             require(
                 NEXT.get(current) == target,
@@ -253,9 +255,13 @@ def transition(id: str, body: Change, user: User):
                     "UPDATE offers SET state='CLOSED' WHERE order_id=? AND state='ASSIGNED'",
                     (id,),
                 )
+        now = time.time()
         db.execute(
-            "UPDATE orders SET status=?,changed=? WHERE id=?", (target, time.time(), id)
+            """UPDATE orders SET status=?,changed=?,ready_at=CASE WHEN ?='READY' THEN ? ELSE ready_at END WHERE id=?""",
+            (target, now, target, now, id),
         )
+        if target in ("PICKED_UP", "DELIVERED"):
+            available(db, o["rider"], time.time())
         changed(id, o["rider"])
         return view(lookup(db, id))
 

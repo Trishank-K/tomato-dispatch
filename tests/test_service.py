@@ -182,7 +182,7 @@ def test_unversioned_upgrade(tmp_path, monkeypatch):
     try:
         initialize()
         initialize()
-        assert connection().execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection().execute("PRAGMA user_version").fetchone()[0] == 2
         assert (
             connection()
             .execute("SELECT generation FROM actors WHERE id='customer'")
@@ -190,5 +190,37 @@ def test_unversioned_upgrade(tmp_path, monkeypatch):
             == 0
         )
         assert not connection().execute("PRAGMA foreign_key_check").fetchall()
+    finally:
+        close_connection()
+
+
+def test_v1_upgrade_preserves_deadlines(tmp_path, monkeypatch):
+    path = tmp_path / "v1.sqlite"
+    monkeypatch.setenv("DATABASE_PATH", str(path))
+    old = sqlite3.connect(path)
+    for name in ["schema.sql", "001.sql"]:
+        old.executescript(Path("tomato", name).read_text())
+    old.executescript("""
+        PRAGMA user_version=1;
+        INSERT INTO actors(id,role,capacity,lat,lng) VALUES ('c','customer',0,12,77),('s','restaurant',0,12,77),('r','rider',1,12,77);
+        INSERT INTO orders(id,customer,restaurant,idem,payload,total,paid,lat,lng,status,created,changed)
+        VALUES ('o','c','s','k','{}',10,100,12,77,'READY',100,200);
+        INSERT INTO jobs(order_id,due) VALUES ('o',230);
+        INSERT INTO offers VALUES ('f','o','r',230,'PENDING');
+    """)
+    old.close()
+    try:
+        initialize()
+        initialize()
+        db = connection()
+        assert db.execute("SELECT due,misses FROM jobs").fetchone()[:] == (230, 0)
+        assert db.execute("SELECT expires,state FROM offers").fetchone()[:] == (
+            230,
+            "PENDING",
+        )
+        assert db.execute("SELECT ready_at,match_attempts FROM orders").fetchone()[
+            :
+        ] == (200, 0)
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
     finally:
         close_connection()

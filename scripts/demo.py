@@ -196,11 +196,11 @@ def main():
 
     # This route exists only on the ephemeral demo process. Never enable on the main API.
     @app.get("/demo/board", include_in_schema=False)
-    def demo(response: Response):
+    def demo(response: Response, search: str = "", focus: str = ""):
         viewed[0] = time.monotonic()
         response.headers["Cache-Control"] = "no-store"
         with transaction(False) as db:
-            return project(db, names)
+            return project(db, names, search, focus)
 
     with (
         sandbox(port=args.port) as base,

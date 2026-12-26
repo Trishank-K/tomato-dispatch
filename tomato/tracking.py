@@ -80,11 +80,16 @@ def read_tracking(id):
         ).fetchone()
         latest = event["seq"] if event else 0
         current["occurred_at"] = event["occurred_at"] if event else None
+        return latest, current
+
+
+def replay(id, cursor, latest):
+    with transaction(False) as db:
         missed = []
-        if latest:
+        if latest > cursor + 1:
             rows = db.execute(
-                """SELECT * FROM events WHERE order_id=? AND seq<? ORDER BY seq""",
-                (id, latest),
+                """SELECT * FROM events WHERE order_id=? AND seq>? AND seq<? ORDER BY seq""",
+                (id, cursor, latest),
             )
             for row in rows:
                 missed.append(
@@ -103,7 +108,7 @@ def read_tracking(id):
                         },
                     )
                 )
-        return missed, latest, current
+        return missed
 
 
 @router.get(
@@ -150,13 +155,15 @@ async def track(
         cursor = last_event_id
         sent = 0
         while time.time() < user["exp"]:
-            (history, seq, current), watch, delay = await channel.read(read_tracking)
-            if not await run_in_threadpool(permitted):
+            (seq, current), watch, delay = await channel.read(read_tracking)
+            if (
+                not await channel.permitted(user, permitted, watch)
+                or time.time() >= user["exp"]
+            ):
                 return
-            if cursor is not None:
-                for number, event in history:
-                    if number > cursor:
-                        yield frame(number, event)
+            if cursor is not None and seq > cursor + 1:
+                for number, event in await run_in_threadpool(replay, id, cursor, seq):
+                    yield frame(number, event)
             if current != last or seq != cursor:
                 yield frame(seq, current)
                 last = current

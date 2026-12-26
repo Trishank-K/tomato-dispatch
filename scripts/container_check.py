@@ -18,6 +18,7 @@ def check():
         **os.environ,
         "JWT_SECRET": secrets.token_urlsafe(48),
         "ENABLE_EVAL": "true",
+        "SUPPORT_MODEL": "unavailable-test-model",
         "WEBHOOK_SECRET": "whsec_aiopen_r2_test",
     }
 
@@ -42,9 +43,26 @@ def check():
             "ENABLE_EVAL",
             "--env",
             "WEBHOOK_SECRET",
+            "--env",
+            "SUPPORT_MODEL",
             "tomato-dispatch:local",
         )
-        url = "http://" + docker("port", name, "8000/tcp")
+        # Desktop may report a running container before a random host port
+        # appears. Wait for its loopback binding before probing HTTP.
+        for _ in range(60):
+            ports = (
+                json.loads(docker("inspect", name))[0]["NetworkSettings"]["Ports"] or {}
+            )
+            bindings = ports.get("8000/tcp") or []
+            port = next(
+                (b["HostPort"] for b in bindings if b["HostIp"] == "127.0.0.1"), None
+            )
+            if port:
+                url = "http://127.0.0.1:" + port
+                break
+            time.sleep(0.25)
+        else:
+            raise RuntimeError(f"No loopback port assigned to test container: {ports}")
         for _ in range(120):
             try:
                 result = httpx.get(url + "/health", timeout=1, trust_env=False)
@@ -86,6 +104,19 @@ def check():
                 )
                 .raise_for_status()
                 .json()
+            )
+            fallback = (
+                api.post(
+                    "/api/support/ask",
+                    headers=auth(customer),
+                    json={"order_id": order["id"], "question": "Why is it late?"},
+                )
+                .raise_for_status()
+                .json()
+            )
+            assert (
+                fallback["planner"] == "fallback"
+                and fallback["delay_reason"] == "PAYMENT_PENDING"
             )
             payment = json.dumps(
                 {

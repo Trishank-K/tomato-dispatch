@@ -3,9 +3,13 @@
   "riders": 100,
   "delivered": 300,
   "location_writes": 2100,
+  "ignored_offers": 0,
+  "mixed_capacity": false,
+  "speed_kmh": 0,
+  "ready_to_offer_max_s": 0.228,
   "duplicate_claims_rejected": 300,
   "peak_load": 2,
-  "ready_to_offer_p95_s": 0.064,
-  "ready_to_claim_p95_s": 1.421,
-  "elapsed_s": 103.068
+  "ready_to_offer_p95_s": 0.097,
+  "ready_to_claim_p95_s": 1.731,
+  "elapsed_s": 104.935
 }

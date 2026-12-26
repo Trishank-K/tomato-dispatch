@@ -37,3 +37,9 @@ The support endpoint verifies ownership before inference and again before readin
 The [HTTP client](../scripts/contract.py) imports no service modules, generates its own signatures and checks the public wire contract. The [simulator](../scripts/simulate.py) tests contention with moving riders. The [volume harness](../scripts/endurance.py) runs services in serial waves over a real database to measure retained history and transaction behavior. Each uses disposable data.
 
 **Cost.** No single run demonstrates a full day of production traffic. The volume test omits transport, JWT decoding on each request, webhook signature parsing, rider travel and subscriber fan-out. Its throughput cannot be interpreted as HTTP requests per second or a public latency guarantee.
+
+## 07 · Fair retries and geographic wakeups
+
+The scheduler orders work by due time. READY age and order ID break ties. Moving an unsuccessful job to a future deadline ensures other due jobs can run. Each rider has a single latest availability record with an increasing sequence. Releases and significant GPS changes publish in the same database transaction, advancing nearby sleeping deadlines. After a failed match the writer checks for newer nearby availability records and retries in place once before yielding. Matching uses a bounded cache of route geometry, with custody and position in the key. The writer still rechecks the actual reservations.
+
+**Cost.** New capacity can cause multiple nearby jobs to be reconsidered. The five-second maximum backoff and planned surge check cover changes below the movement threshold. Track the oldest unattempted age separately from successful offer latencies to see starvation during shortages.

@@ -1,4 +1,4 @@
-"""Optional loopback-only Ollama tool selection. No generated prose reaches the customer."""
+"""Optional local Ollama tool selection. No generated prose reaches the customer."""
 
 import asyncio
 import os
@@ -77,7 +77,8 @@ async def choose(question, baseline):
             asyncio.timeout(4),
             httpx.AsyncClient(trust_env=False, timeout=3.8) as client,
         ):
-            response = await client.post("http://127.0.0.1:11434/api/chat", json=body)
+            host = "ollama" if os.getenv("OLLAMA_SIDECAR") == "1" else "127.0.0.1"
+            response = await client.post(f"http://{host}:11434/api/chat", json=body)
             selected = parse(response.raise_for_status().json())
         if baseline != "unknown" and selected != baseline:
             return baseline, "fallback"

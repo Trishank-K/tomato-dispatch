@@ -136,7 +136,7 @@ def intent(question):
     return max(COUNTS, key=score)
 
 
-def classify_delay(o, state, now):
+def classify_delay(db, o, state, now):
     age = int(now - o["changed"])
     if o["status"] in END:
         return "COMPLETE", "The order is closed."
@@ -152,8 +152,27 @@ def classify_delay(o, state, now):
             "PREPARATION",
             "The restaurant has not marked the order ready after 20 minutes.",
         )
-    if o["status"] == "READY" and not o["rider"] and age >= 30:
-        return "DISPATCH", "No rider has accepted after 30 seconds."
+    if o["status"] == "READY" and not o["rider"]:
+        if db.execute(
+            "SELECT 1 FROM dead_letters WHERE order_id=?", (o["id"],)
+        ).fetchone():
+            return "DISPATCH_FAILURE", "Dispatch needs operator assistance."
+        if o["recovered_at"] is not None:
+            offered = db.execute(
+                """SELECT 1 FROM offers WHERE order_id=? AND state='PENDING' AND expires>?""",
+                (o["id"], now),
+            ).fetchone()
+            if offered:
+                return (
+                    "AWAITING_REPLACEMENT",
+                    "The previous rider stopped reporting before pickup. A replacement offer is awaiting a response.",
+                )
+            return (
+                "RIDER_REASSIGNMENT",
+                "The previous rider stopped reporting before pickup. We are looking for a replacement.",
+            )
+        if age >= 30:
+            return "DISPATCH", "No rider has accepted after 30 seconds."
     if o["rider"]:
         if not state["online"]:
             return (
@@ -178,7 +197,7 @@ def run_tools(db, order_id, user, label):
         "get_order": lambda: owned(db, order_id, user),
         "get_tracking": lambda: snapshot(db, results["get_order"], now),
         "classify_delay": lambda: classify_delay(
-            results["get_order"], results["get_tracking"], now
+            db, results["get_order"], results["get_tracking"], now
         ),
     }
     plan = ["get_order", "get_tracking"]
@@ -234,6 +253,8 @@ def answer_from_tools(body, user, label, planner):
         elif state["status"] not in END:
             answer += (
                 " No rider assigned yet."
+                if not state["rider_id"] and not results["get_order"]["recovered_at"]
+                else " No rider currently assigned."
                 if not state["rider_id"]
                 else " No fresh rider location."
             )
@@ -262,7 +283,7 @@ def delays(user: User, limit: int = Query(100, ge=1, le=500)):
         data = [
             {
                 "order_id": o["id"],
-                "reason": classify_delay(o, snapshot(db, o, now), now)[0],
+                "reason": classify_delay(db, o, snapshot(db, o, now), now)[0],
             }
             for o in rows
         ]

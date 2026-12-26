@@ -29,7 +29,7 @@ def signed(body, secret=TEST_SECRET, stamp=None):
     return {"X-Signature": f"t={stamp},v1={digest}", "Content-Type": "application/json"}
 
 
-async def simulate(api, n, nr, duration, capacity, hold):
+async def simulate(api, n, nr, duration, capacity, hold, ignore, mixed, speed):
     start = time.monotonic()
 
     def elapsed():
@@ -54,7 +54,7 @@ async def simulate(api, n, nr, duration, capacity, hold):
     actors = await post(
         "/api/eval/actors",
         json={
-            "riders": nr,
+            "riders": nr // 2 if mixed else nr,
             "customers": n,
             "restaurants": 10,
             "near": near,
@@ -62,6 +62,16 @@ async def simulate(api, n, nr, duration, capacity, hold):
         },
     )
     riders, shops, buyers = actors["riders"], actors["restaurants"], actors["customers"]
+    if mixed:
+        cohort = await post(
+            "/api/eval/actors",
+            json={"riders": nr - len(riders), "rider_capacity": 1, "near": near},
+        )
+        riders.extend(cohort["riders"])
+    assert len(riders) == nr
+    ignored = set()
+    first_offers = {}
+    positions = {}
     claimed = {}
     active = {r["id"]: set() for r in riders}
     delivered = set()
@@ -116,6 +126,8 @@ async def simulate(api, n, nr, duration, capacity, hold):
             "lat": near["lat"] + 0.006 * math.sin(i + t / 30),
             "lng": near["lng"] + 0.006 * math.cos(i + t / 30),
         }
+        if speed:
+            pos = positions.setdefault(r["id"], pos)
         await post("/api/riders/" + r["id"] + "/location", json=pos, headers=auth(r))
         pings += 1
 
@@ -135,6 +147,7 @@ async def simulate(api, n, nr, duration, capacity, hold):
         rid = r["id"]
         path = "/api/riders/" + rid + "/offers"
         await asyncio.sleep(i / nr)
+        last_move = elapsed()
         while len(delivered) < n:
             offers = (await get(path + "?timing=true", r))["offers"]
             assert len(offers) + len(active[rid]) <= r["capacity"], (
@@ -142,6 +155,10 @@ async def simulate(api, n, nr, duration, capacity, hold):
             )
             for offer in offers:
                 oid = offer["order_id"]
+                first_offers.setdefault(oid, offer["offered_at"])
+                if i < ignore:
+                    ignored.add(offer["offer_id"])
+                    continue
                 url = path + "/" + offer["offer_id"] + "/accept"
                 # Compete two network requests for each reservation.
                 replies = await asyncio.gather(claim(url, r), claim(url, r))
@@ -150,13 +167,38 @@ async def simulate(api, n, nr, duration, capacity, hold):
                 assert winner["id"] == oid and winner["rider_id"] == rid
                 assert oid not in claimed, "double assignment"
                 claimed[oid] = rid
-                offer_latencies.append(offer["offered_at"] - winner["updated_at"])
+                offer_latencies.append(first_offers[oid] - winner["updated_at"])
                 latencies.append(winner["assigned_at"] - winner["updated_at"])
                 active[rid].add(oid)
                 peak = max(peak, len(active[rid]))
                 assert len(active[rid]) <= r["capacity"], "capacity overflow"
-                await status(oid, r, "PICKED_UP")
-            if active[rid]:
+                if not speed:
+                    await status(oid, r, "PICKED_UP")
+            if not active[rid]:
+                last_move = elapsed()
+            elif speed:
+                # Follow the server's remaining route at the specified effective speed.
+                stop = (await get("/api/riders/" + rid + "/route", r))["stops"][0]
+                pos = positions[rid]
+                dy, dx = stop["lat"] - pos["lat"], stop["lng"] - pos["lng"]
+                km = 111.195 * math.hypot(dy, dx * math.cos(math.radians(pos["lat"])))
+                now = elapsed()
+                ratio = min(1, speed * (now - last_move) / 3600 / max(1e-9, km))
+                last_move = now
+                pos["lat"] += ratio * dy
+                pos["lng"] += ratio * dx
+                if ratio == 1:
+                    await move(i, r)
+                    oid = stop["order_id"]
+                    if stop["action"] == "pickup":
+                        await status(oid, r, "PICKED_UP")
+                    else:
+                        await status(oid, r, "DELIVERED")
+                        active[rid].remove(oid)
+                        delivered.add(oid)
+                        if len(delivered) == n:
+                            done.set()
+            else:
                 await asyncio.sleep(hold)
                 for oid in list(active[rid]):
                     await status(oid, r, "DELIVERED")
@@ -185,9 +227,13 @@ async def simulate(api, n, nr, duration, capacity, hold):
         json.dumps(
             {
                 "orders": n,
-                "riders": nr,
+                "riders": len(riders),
                 "delivered": len(delivered),
                 "location_writes": pings,
+                "ignored_offers": len(ignored),
+                "mixed_capacity": mixed,
+                "speed_kmh": speed,
+                "ready_to_offer_max_s": round(max(offer_latencies), 3),
                 "duplicate_claims_rejected": len(claimed),
                 "peak_load": peak,
                 "ready_to_offer_p95_s": round(
@@ -211,7 +257,15 @@ async def run(url, args):
     ) as api:
         await asyncio.wait_for(
             simulate(
-                api, args.orders, args.riders, args.duration, args.capacity, args.hold
+                api,
+                args.orders,
+                args.riders,
+                args.duration,
+                args.capacity,
+                args.hold,
+                args.ignore_riders,
+                args.mixed_capacity,
+                args.speed_kmh,
             ),
             timeout=args.timeout,
         )
@@ -240,10 +294,27 @@ if __name__ == "__main__":
         default=0,
         help="Spread order arrivals over this many seconds",
     )
+    parser.add_argument(
+        "--ignore-riders",
+        type=int,
+        default=0,
+        help="Riders who keep pinging but never claim offers",
+    )
+    parser.add_argument(
+        "--mixed-capacity", action="store_true", help="Half of the fleet has one slot"
+    )
+    parser.add_argument(
+        "--speed-kmh",
+        type=float,
+        default=0,
+        help="Follow real route stops at this effective speed instead of a fixed hold",
+    )
     args = parser.parse_args()
     if not (
         1 <= args.orders <= 1000
         and 1 <= args.riders <= 1000
+        and 0 <= args.ignore_riders < args.riders
+        and 0 <= args.speed_kmh < 10000
         and 0 <= args.duration < args.timeout
         and 0 <= args.hold < args.timeout
     ):

@@ -41,6 +41,8 @@ function display(o) {
   if (o.online === false) return ["gold", "GPS stale"];
   if (o.status === "PICKED_UP") return ["green", "On route"];
   if (o.rider) return ["blue", "To pickup"];
+  if (o.reassigning)
+    return ["gold", o.offered ? "Replacement offered" : "Reassigning"];
   if (o.offered) return ["gold", "Offered"];
   if (o.status === "READY") return ["gold", "Waiting"];
   return ["gold", o.status === "PLACED" ? "Placed" : "Preparing"];
@@ -53,6 +55,7 @@ function eta(o) {
       : `${Math.floor((state.at - o.created) / 60)} min ago`;
 }
 function event(e) {
+  if (e.reassignment) return "Rider removed · finding replacement";
   return e.status === "PLACED"
     ? e.paid
       ? "Payment confirmed"
@@ -135,9 +138,15 @@ function render() {
       )
       .join("") || '<tr><td colspan="4">Waiting for orders</td></tr>';
   const query = $("search").value.trim().toLowerCase();
+  $("matches").textContent =
+    state.fleet_matches > fleet.length
+      ? "First " + fleet.length + " of " + state.fleet_matches
+      : String(state.fleet_matches);
   $("fleetRows").innerHTML =
     fleet
-      .filter((r) => r.name.toLowerCase().includes(query))
+      .filter(
+        (r) => r.name.toLowerCase().includes(query) || r.id.includes(query),
+      )
       .sort((a, b) => a.name.localeCompare(b.name))
       .map(
         (r) =>
@@ -190,7 +199,7 @@ function draw() {
     y0 = 255 - 255 / zoom + dy;
   $("city").setAttribute("viewBox", `${x0} ${y0} ${900 / zoom} ${510 / zoom}`);
   const keep = new Set();
-  function pin(id, pos, color, type, title, highlight) {
+  function pin(id, pos, color, type, title, highlight, number) {
     const [x, y] = project(pos);
     let el = $(id);
     if (!el) {
@@ -218,6 +227,7 @@ function draw() {
       el.style.pointerEvents = "none";
     }
     el.innerHTML = el.classList.contains("smallpin") ? "" : icon(type);
+    if (number) el.textContent = number;
     keep.add(id);
   }
   const o = state.orders.find((i) => i.id === chosen),
@@ -232,15 +242,44 @@ function draw() {
       item === r,
     );
   $("course").innerHTML = "";
-  if (o) {
-    const route = [];
-    if (r) route.push([r.lat, r.lng]);
-    if (o.status !== "PICKED_UP") {
-      route.push(o.pickup);
+  const stops = state.routes[o ? o.rider : r?.id] || [];
+  const route = r ? [[r.lat, r.lng]] : [];
+  $("itinerary").hidden = !stops.length;
+  const groups = new Map();
+  $("itinerary").innerHTML = stops
+    .map((stop, index) => {
+      const pos = [stop.lat, stop.lng];
+      route.push(pos);
+      const key = pos.join(",");
+      if (!groups.has(key))
+        groups.set(key, { pos, numbers: [], active: false });
+      const group = groups.get(key);
+      group.numbers.push(index + 1);
+      const active = stop.order_id === o?.id;
+      group.active ||= active;
+      return `<li class="${active ? "current" : ""}"><b>${index + 1}</b> ${stop.action === "pickup" ? "Pick up" : "Deliver"} ${short(stop.order_id)} · ${Math.ceil(stop.eta_seconds / 60)} min</li>`;
+    })
+    .join("");
+  let index = 0;
+  for (const group of groups.values()) {
+    const label = group.numbers.join("/");
+    pin(
+      "stop-" + index++,
+      group.pos,
+      group.active ? "red" : "destination",
+      "flag",
+      "Stop " + label,
+      group.active,
+      label,
+    );
+  }
+  // Unassigned work has no planned route. Show endpoints without predicting stops.
+  if (o && !stops.length) {
+    if (o.status !== "PICKED_UP")
       pin("pickup", o.pickup, "destination", "shop", "Pickup", false);
-    }
-    route.push(o.drop);
     pin("drop", o.drop, "destination", "flag", "Drop-off", false);
+  }
+  if (stops.length) {
     const path = route.map((p) => project(p).join(",")).join(" ");
     $("course").innerHTML =
       `<polyline points="${path}" fill="none" stroke="white" stroke-width="6"/><polyline points="${path}" fill="none" stroke="#e34936" stroke-width="3" stroke-dasharray="7 5"/>`;
@@ -249,7 +288,7 @@ function draw() {
     if (!keep.has(el.id)) el.remove();
   $("focus").hidden = !o && !r;
   $("focus").innerHTML =
-    `<strong>${o ? short(o.id) + " · " + escape(o.shop) : escape(r?.name)}</strong><br>${o ? escape(display(o)[1]) + " · " + eta(o) : "Online"}${r ? "<br>" + escape(r.name) + " · " + r.carrying + "/" + r.capacity + " carrying · " + r.reserved + " reserved" : ""}`;
+    `<strong>${o ? short(o.id) + " · " + escape(o.shop) : escape(r?.name)}</strong><br>${o ? escape(display(o)[1]) + " · " + eta(o) : "Online"}${r ? "<br>" + escape(r.name) + " · " + r.carrying + "/" + r.capacity + " carrying · " + r.reserved + " reserved" : ""}${o?.additional_seconds != null && new Set(stops.map((s) => s.order_id)).size > 1 ? "<br>Batch adds " + o.additional_seconds + "s vs. direct" : ""}`;
 }
 function switchPage(next) {
   page = next;
@@ -265,6 +304,7 @@ function switchPage(next) {
     .querySelectorAll("[data-page]")
     .forEach((b) => b.classList.toggle("selected", b.dataset.page === page));
   render();
+  load();
 }
 document
   .querySelectorAll("[data-page]")
@@ -273,7 +313,12 @@ $("see").onclick = () => {
   switchPage("activity");
   window.scrollTo(0, 0);
 };
-$("search").oninput = render;
+let searchTimer;
+$("search").oninput = () => {
+  render();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(load, 180);
+};
 $("list").onclick = (e) => {
   const id = e.target.closest("[data-oid]")?.dataset.oid;
   if (id) {
@@ -285,6 +330,7 @@ $("list").onclick = (e) => {
 $("clear").onclick = () => {
   chosen = selected = "";
   render();
+  load();
 };
 $("fleetRows").onclick = (e) => {
   const id = e.target.dataset.rid;
@@ -357,7 +403,11 @@ async function load() {
   if (paused || busy || (!demo && !token)) return;
   busy = true;
   try {
-    const res = await fetch(demo ? "/demo/board" : "/api/admin/board", {
+    const query = page === "fleet" ? $("search").value.trim() : "";
+    const target = page === "dispatch" ? selected : "";
+    const params = new URLSearchParams({ search: query, focus: target });
+    const url = (demo ? "/demo/board" : "/api/admin/board") + "?" + params;
+    const res = await fetch(url, {
       headers: demo ? {} : { Authorization: "Bearer " + token },
       cache: "no-store",
       signal: AbortSignal.timeout(6000),
@@ -371,7 +421,12 @@ async function load() {
     }
     if (!res.ok) throw Error();
     const result = await res.json();
-    if (paused) return;
+    if (
+      paused ||
+      query !== (page === "fleet" ? $("search").value.trim() : "") ||
+      target !== (page === "dispatch" ? selected : "")
+    )
+      return;
     if (!state?.fleet.length) frame = null;
     state = result;
     $("login").hidden = true;

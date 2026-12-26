@@ -94,6 +94,7 @@ stateDiagram-v2
 | Failure | Authority and response | Regression coverage |
 |---|---|---|
 | Two workers see one job | Only the writer that still sees the original deadline can reserve. The unique live-offer index is a second check. | Multi-process dispatch |
+| Queue saturated with incompatible routes | Due-time ordering prevents repeat attempts from displacing older due work. Local availability changes invalidate stale misses. | [Two-area backlog](../tests/test_backlog.py) and [release race](../tests/test_regressions.py) |
 | Two claims see one offer | The first commit changes the slot state. Later claims receive 409. | Eight-way HTTP race |
 | Rider goes silent | Exclude at 60 s, revoke eligible uncollected assignments at 120 s, preserve confirmed custody | Stale recovery and live timers |
 | Process dies during claim | Transaction rolls back. Another worker can process persisted jobs. | Forced subprocess exit |

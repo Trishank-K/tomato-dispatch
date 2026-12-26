@@ -27,19 +27,34 @@ class Channel:
         self.event = asyncio.Event()
         self.readers = 0
         self.cache = None
+        self.identities = Counter()
+        self.authorizations = {}
         self.refresh_at = 0
 
     def invalidate(self):
         self.refresh_at = 0
+        self.authorizations.clear()
         self.event.set()
         self.event = asyncio.Event()
+
+    async def permitted(self, user, verify, watch):
+        # Share the lookup only for the same principal, token generation and snapshot.
+        key = user["sub"], user["role"], user.get("ver", 0)
+        async with self.lock:
+            if watch is not self.event or key not in self.authorizations:
+                valid = await run_in_threadpool(verify)
+                if watch is self.event:
+                    self.authorizations[key] = valid
+                return valid
+            return self.authorizations[key]
 
     async def read(self, loader):
         async with self.lock:
             watch = self.event
             if time.monotonic() >= self.refresh_at:
+                self.authorizations.clear()
                 self.cache = await run_in_threadpool(loader, self.oid)
-                current = self.cache[2]
+                current = self.cache[1]
                 with _lock:
                     self.rider = current["rider_id"]
                 # A new rider might move while its assignment is being read.
@@ -61,7 +76,11 @@ class Channel:
 
 def publish(keys):
     with _lock:
-        listeners = [c for c in _channels.values() if c.oid in keys or c.rider in keys]
+        listeners = [
+            c
+            for c in _channels.values()
+            if c.oid in keys or c.rider in keys or not keys.isdisjoint(c.identities)
+        ]
     for channel in listeners:
         try:
             channel.loop.call_soon_threadsafe(channel.invalidate)
@@ -85,6 +104,7 @@ def subscribe(oid, sub):
             channel = _channels[oid] = Channel(oid)
         _counts[sub] += 1
         channel.readers += 1
+        channel.identities[sub] += 1
         return channel
 
 
@@ -94,6 +114,9 @@ def unsubscribe(channel, sub):
         if not _counts[sub]:
             del _counts[sub]
         channel.readers -= 1
+        channel.identities[sub] -= 1
+        if not channel.identities[sub]:
+            del channel.identities[sub]
         if channel.readers == 0:
             del _channels[channel.oid]
 

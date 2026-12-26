@@ -4,13 +4,23 @@ import logging
 import math
 import sqlite3
 import time
+from functools import lru_cache
 
-from .db import OFFER_TTL, OFFLINE, changed, connection, transaction, uid
+from .db import (
+    OFFER_TTL,
+    OFFLINE,
+    SURGE_KM,
+    available,
+    changed,
+    connection,
+    transaction,
+    uid,
+)
 from .models import Point
 from .routing import distance, optimize
 
 log = logging.getLogger(__name__)
-BASE_KM, SURGE_KM = 5, 10
+BASE_KM = 5
 MAX_DETOUR = 300
 MAX_FAILURES = 5
 COOLDOWN = 10
@@ -36,15 +46,23 @@ def load(db, rider):
 def compatible(rows, job, fix):
     if not rows:
         return True
+    return fits(
+        tuple((o["status"], o["x"], o["y"], o["lat"], o["lng"]) for o in rows),
+        (job["lat"], job["lng"], job["dest_lat"], job["dest_lng"]),
+        (fix["lat"], fix["lng"]),
+    )
+
+
+@lru_cache(maxsize=8192)
+def fits(load, destination, position):
+    """Identical geometry and custody imply the same detour, independent of IDs."""
+    fix = dict(zip(("lat", "lng"), position))
     stops = []
-    for o in rows:
-        if o["status"] == "READY":
-            stops.append((o["id"], "pickup", o["x"], o["y"]))
-        stops.append((o["id"], "dropoff", o["lat"], o["lng"]))
-    extra = [
-        (job["order_id"], "pickup", job["lat"], job["lng"]),
-        (job["order_id"], "dropoff", job["dest_lat"], job["dest_lng"]),
-    ]
+    for i, (status, x, y, lat, lng) in enumerate(load):
+        if status == "READY":
+            stops.append((i, "pickup", x, y))
+        stops.append((i, "dropoff", lat, lng))
+    extra = [(-1, "pickup", *destination[:2]), (-1, "dropoff", *destination[2:])]
 
     def eta(seq):
         return {
@@ -133,10 +151,12 @@ def expire(now):
         .fetchone()
     ):
         with transaction() as db:
-            db.execute(
-                "UPDATE offers SET state='EXPIRED' WHERE state='PENDING' AND expires<=?",
+            expired = db.execute(
+                "UPDATE offers SET state='EXPIRED' WHERE state='PENDING' AND expires<=? RETURNING rider",
                 (now,),
-            )
+            ).fetchall()
+            for rider in {row[0] for row in expired}:
+                available(db, rider, now)
 
 
 def recover():
@@ -153,7 +173,8 @@ def recover():
                     (o["id"],),
                 )
                 db.execute(
-                    "UPDATE orders SET rider=NULL,assigned=NULL WHERE id=?", (o["id"],)
+                    "UPDATE orders SET rider=NULL,assigned=NULL,recovered_at=? WHERE id=?",
+                    (now, o["id"]),
                 )
                 db.execute("INSERT INTO jobs(order_id,due) VALUES(?,?)", (o["id"], now))
                 changed(o["id"], o["rider"])
@@ -194,11 +215,15 @@ def step():
             job = db.execute(
                 """SELECT j.*,a.lat,a.lng,o.changed,o.lat dest_lat,o.lng dest_lng
                 FROM jobs j JOIN orders o ON o.id=j.order_id JOIN actors a ON a.id=o.restaurant
-                WHERE j.due<=? ORDER BY o.changed,j.order_id LIMIT 1""",
+                WHERE j.due<=? ORDER BY j.due,o.changed,j.order_id LIMIT 1""",
                 (now,),
             ).fetchone()
             if not job:
                 return False
+            generation = db.execute(
+                "SELECT coalesce(max(seq),0) FROM availability"
+            ).fetchone()[0]
+            started = time.time()
             choice = nearest(db, job, now)
         oid = job["order_id"]
         with transaction() as db:
@@ -224,10 +249,34 @@ def step():
                     (uid(), oid, rider, due),
                 )
             else:
-                due = now + 1
+                arrivals = db.execute(
+                    "SELECT lat,lng FROM availability WHERE seq>?", (generation,)
+                )
+                if any(
+                    distance(job["lat"], job["lng"], *fix) <= SURGE_KM
+                    for fix in arrivals
+                ):
+                    # Preserve one retry in place, then yield to other due work even
+                    # if GPS keeps changing throughout every matching snapshot.
+                    db.execute(
+                        """UPDATE jobs SET due=CASE WHEN rechecking THEN ? ELSE due END,
+                        rechecking=1,waiting=0 WHERE order_id=?""",
+                        (now, oid),
+                    )
+                    return True
+                delay = min(5, 2 ** min(3, job["misses"]))
+                due = now + delay
+                if now < job["changed"] + 15:
+                    due = min(due, job["changed"] + 15)
             db.execute(
-                "UPDATE jobs SET due=?,waiting=?,failures=0,last_error=NULL WHERE order_id=?",
-                (due, int(choice is None), oid),
+                """UPDATE orders SET match_attempts=match_attempts+1,
+                first_attempt=coalesce(first_attempt,?),first_offer=coalesce(first_offer,?)
+                WHERE id=?""",
+                (started, now if choice else None, oid),
+            )
+            db.execute(
+                "UPDATE jobs SET due=?,waiting=?,rechecking=0,misses=?,failures=0,last_error=NULL WHERE order_id=?",
+                (due, int(choice is None), 0 if choice else job["misses"] + 1, oid),
             )
     except Exception as exc:
         if job is None or (

@@ -1,0 +1,14 @@
+# Optional private model service. No model port is published.
+services:
+  api:
+    environment:
+      SUPPORT_MODEL: ${SUPPORT_MODEL:-qwen3:0.6b}
+      OLLAMA_SIDECAR: "1"
+    depends_on:
+      - ollama
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - models:/root/.ollama
+volumes:
+  models:

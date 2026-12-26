@@ -27,7 +27,31 @@ def metrics(user: User):
             return db.execute(sql, args).fetchone()[0]
 
         oldest = value("SELECT min(due) FROM jobs")
+        queue_stats = dict(
+            db.execute(
+                """SELECT
+            coalesce(sum(match_attempts),0) as match_attempts,
+            coalesce(max(?-o.changed),0) as oldest_ready_seconds,
+            coalesce(max(CASE WHEN first_attempt IS NULL THEN ?-o.changed END),0) as oldest_unattempted_seconds
+            FROM jobs j JOIN orders o ON o.id=j.order_id""",
+                (now, now),
+            ).fetchone()
+        )
+        # Recent sample remains bounded as completed orders accumulate.
+        offers = db.execute("""SELECT first_offer-ready_at,first_attempt-ready_at
+             FROM orders WHERE first_offer IS NOT NULL AND ready_at IS NOT NULL
+             ORDER BY first_offer DESC LIMIT 1000""").fetchall()
+        queue_stats["first_offer_samples"] = len(offers)
+        queue_stats["first_offer_p95_seconds"] = (
+            sorted(r[0] for r in offers)[(95 * len(offers) - 1) // 100]
+            if offers
+            else None
+        )
+        queue_stats["first_attempt_max_seconds"] = max(
+            (r[1] for r in offers), default=None
+        )
         return {
+            **queue_stats,
             **live.stats(),
             "queue": value("SELECT count(*) FROM jobs"),
             "due": value("SELECT count(*) FROM jobs WHERE due<=?", now),

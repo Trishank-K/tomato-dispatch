@@ -1,5 +1,6 @@
 import itertools
 import math
+from functools import lru_cache
 
 
 def distance(a, b, x, y):
@@ -52,15 +53,41 @@ def optimize(stops, fix):
     if len(stops) > 4:
         return priced(stops)[1]
 
-    def legal(seq):
-        pickup = {
-            oid: i for i, (oid, action, *_) in enumerate(seq) if action == "pickup"
-        }
-        return all(
-            pickup.get(oid, -1) < i
-            for i, (oid, action, *_) in enumerate(seq)
-            if action == "dropoff"
-        )
+    if len(stops) < 2:
+        return priced(stops)[1]
+    # Compare routes by travel distance. Service time is constant for a given
+    # set of stops. Materialize full ETA records only for the winning sequence.
+    picks = {oid: i for i, (oid, action, *_) in enumerate(stops) if action == "pickup"}
+    constraints = tuple(
+        (picks[oid], i)
+        for i, (oid, action, *_) in enumerate(stops)
+        if action == "dropoff" and oid in picks
+    )
+    options = permutations(len(stops), constraints)
+    if len(options) == 1:
+        return priced([stops[i] for i in options[0]])[1]
+    points = [(lat, lng) for _, _, lat, lng in stops] + [(fix["lat"], fix["lng"])]
+    edges = {}
 
-    sequences = filter(legal, itertools.permutations(stops))
-    return min(map(priced, sequences), key=lambda pair: pair[0])[1]
+    def cost(seq):
+        prev = -1
+        total = 0
+        for i in seq:
+            edge = (min(prev, i), max(prev, i))
+            if edge not in edges:
+                edges[edge] = distance(*points[prev], *points[i])
+            total += edges[edge]
+            prev = i
+        return total
+
+    best = min(options, key=cost)
+    return priced([stops[i] for i in best])[1]
+
+
+@lru_cache(maxsize=64)
+def permutations(n, constraints):
+    return tuple(
+        seq
+        for seq in itertools.permutations(range(n))
+        if all(seq.index(a) < seq.index(b) for a, b in constraints)
+    )
