@@ -93,7 +93,11 @@ def changed(*ids):
 def available(db, rider, now):
     """Publish new supply in the transaction releasing the slot or updating GPS."""
     fix = db.execute(
-        "SELECT lat,lng FROM fixes WHERE rider=? AND seen>?", (rider, now - OFFLINE)
+        """SELECT f.lat,f.lng FROM fixes f JOIN actors a ON a.id=f.rider
+        WHERE f.rider=? AND f.seen>? AND a.disabled=0 AND a.capacity>(
+          SELECT count(*) FROM offers WHERE rider=f.rider AND state IN ('PENDING','ASSIGNED')
+        )""",
+        (rider, now - OFFLINE),
     ).fetchone()
     if not fix:
         return

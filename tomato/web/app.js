@@ -1,6 +1,5 @@
 "use strict";
-const $ = (id) => document.getElementById(id),
-  demo = new URLSearchParams(location.search).get("demo") === "1";
+const $ = (id) => document.getElementById(id);
 let state,
   token = "",
   paused = false,
@@ -102,10 +101,7 @@ function render() {
   $("clock").textContent = stamp(state.at) + " local";
   $("mapnote").textContent = `${totals.used} / ${totals.capacity} slots in use`;
   $("foot").textContent =
-    (demo
-      ? "Simulated city · Schematic map"
-      : "Admin view · Relative coordinates") +
-    " · " +
+    "Admin view · Relative coordinates · " +
     state.quarantined +
     " quarantined jobs" +
     (orders.length < totals.active || fleet.length < totals.online
@@ -155,23 +151,6 @@ function render() {
       .join("") || '<tr><td colspan="5">No matching riders</td></tr>';
   if (page === "dispatch") draw();
 }
-const labels = [
-  [175, 66, "VASANTH NAGAR"],
-  [584, 116, "SHIVAJI NAGAR"],
-  [404, 232, "CUBBON PARK"],
-  [747, 334, "MG ROAD"],
-  [225, 423, "RICHMOND TOWN"],
-  [614, 470, "ASHOK NAGAR"],
-];
-$("terrain").innerHTML = demo
-  ? `<rect width="900" height="510" fill="url(#blocks)"/>
-<path fill="url(#trees)" stroke="#bbd8b5" d="M320 149L428 172 462 198 438 262 367 310 308 262ZM0 8L150 0 114 98 0 118ZM735 374L813 347 856 416 763 463ZM557 2L638 0 623 56 575 62ZM141 404L203 390 216 455 137 495Z"/>
-<path fill="#acd6e1" d="M900 6Q865 23 865 57T840 124Q795 172 842 170T900 211ZM49 458Q82 392 68 387T21 435T49 458"/>
-<g fill="none" stroke-linejoin="round"><use href="#roads" stroke="#dbd9d1" stroke-width="12"/><use href="#roads" stroke="white" stroke-width="9"/>
-<path d="M-4 297L103 277 283 203 488 131 670 151 811 235 932 263M37 0L96 150 179 261 331 364 518 342 675 281 756 137 797 -10" stroke="#fff" stroke-width="15"/>
-<path d="M-4 297L103 277 283 203 488 131 670 151 811 235 932 263M37 0L96 150 179 261 331 364 518 342 675 281 756 137 797 -10" stroke="#f9dfa6" stroke-width="9"/></g>
-${labels.map(([x, y, t]) => `<text x="${x}" y="${y}" font-size="13" letter-spacing="1.4" font-weight="600" text-anchor="middle" fill="#66736c" paint-order="stroke" stroke="#ffffffb0" stroke-width="3">${t}</text>`).join("")}`
-  : `<defs><pattern id="grid" width="45" height="45" patternUnits="userSpaceOnUse"><rect width="45" height="45" fill="none" stroke="#dde3e0"/></pattern></defs><rect width="900" height="510" fill="#f1f4f3"/><rect width="900" height="510" fill="url(#grid)"/>`;
 $("city").setAttribute("preserveAspectRatio", "none");
 let frame = null;
 function draw() {
@@ -180,8 +159,7 @@ function draw() {
     .map((r) => [r.lat, r.lng])
     .concat(state.orders.flatMap((o) => [o.pickup, o.drop]));
   if (!frame) {
-    if (demo) frame = [12.978, 77.595, 0.046, 0.084];
-    else if (points.length) {
+    if (points.length) {
       const [y, x] = [0, 1].map((i) => points.map((p) => p[i]));
       const a = Math.max(...y),
         b = Math.min(...y),
@@ -400,20 +378,21 @@ $("pause").onclick = () => {
   if (!paused) load();
 };
 async function load() {
-  if (paused || busy || (!demo && !token)) return;
+  if (paused || busy || !token) return;
   busy = true;
   try {
     const query = page === "fleet" ? $("search").value.trim() : "";
     const target = page === "dispatch" ? selected : "";
     const params = new URLSearchParams({ search: query, focus: target });
-    const url = (demo ? "/demo/board" : "/api/admin/board") + "?" + params;
+    const url = "/api/admin/board?" + params;
     const res = await fetch(url, {
-      headers: demo ? {} : { Authorization: "Bearer " + token },
+      headers: { Authorization: "Bearer " + token },
       cache: "no-store",
       signal: AbortSignal.timeout(6000),
     });
-    if (!demo && [401, 403].includes(res.status)) {
+    if ([401, 403].includes(res.status)) {
       token = "";
+      $("logout").hidden = true;
       $("login").hidden = false;
       $("app").hidden = true;
       $("authError").textContent = "An active admin token is required.";
@@ -431,7 +410,7 @@ async function load() {
     state = result;
     $("login").hidden = true;
     $("app").hidden = false;
-    $("logout").hidden = demo;
+    $("logout").hidden = false;
     $("error").hidden = true;
     status("Live");
     render();
@@ -452,11 +431,6 @@ $("login").onsubmit = (e) => {
   load();
 };
 $("logout").onclick = () => location.reload();
-$("mode").textContent = demo ? "Local demo" : "Operations";
-$("home").href = demo ? "./?demo=1" : "./";
-$("region").textContent = demo ? "Bengaluru · Demo" : "Position plot";
-$("login").hidden = demo;
-load();
 setInterval(() => {
   if (!document.hidden) load();
 }, 1800);

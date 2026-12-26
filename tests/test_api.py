@@ -277,3 +277,61 @@ def test_real_timers(api):
     assert not w.offers(near) and not w.offers(far)
     w.move(far, 12.01).raise_for_status()
     assert w.wait(far)[0]["order_id"] == next_id
+
+
+def test_authenticate_payment_before_parsing(api):
+    world = World(api)
+    for raw in (b"{broken", b'{"type":"payment.failed"}'):
+        for headers in ({"Content-Type": "application/json"}, signed(raw, "wrong")):
+            result = world.pay(raw, headers)
+            assert result.status_code == 401
+            assert result.json()["error"]["code"] == "BAD_SIGNATURE"
+        assert world.pay(raw).status_code == 422
+    schema = api.get(str(api.base_url).split("/api")[0] + "/openapi.json").json()
+    op = schema["paths"]["/api/payments/webhook"]["post"]
+    assert op["parameters"][0]["name"] == "X-Signature"
+    assert "application/json" in op["requestBody"]["content"]
+
+
+def test_evaluation_basket_quote_and_menu_precedence(api):
+    w = World(api)
+    item = {"name": "Dosa", "quantity": 2}
+
+    def create(key, items, **other):
+        return api.post(
+            "/orders",
+            headers={**auth(w.customer), "Idempotency-Key": key},
+            json={"restaurant_id": w.shop["id"], "items": items, **other},
+        )
+
+    assert create("no-price", [item]).status_code == 422
+    assert create("mixed", [item, dict(item, price=10)], total=500).status_code == 422
+    order = create("quoted", [item], total=501).raise_for_status().json()
+    assert order["items"] == [dict(item, price=None)] and order["total"] == 501
+    api.put(
+        "/restaurants/" + w.shop["id"] + "/menu",
+        headers=auth(w.shop),
+        json={"prices": {"Dosa": 300}},
+    ).raise_for_status()
+    assert create("quoted", [item], total=501).json()["id"] == order["id"]
+    assert create("new", [item], total=501).status_code == 409
+    assert create("menu", [item]).json()["total"] == 600
+    assert w.pay(w.payment(order["id"], 500)).status_code == 409
+    w.pay(w.payment(order["id"], 501)).raise_for_status()
+
+
+def test_device_timestamp_never_controls_freshness(api):
+    r = World(api, 1).riders[0]
+    path = f"/riders/{r['id']}/location"
+    before = time.time()
+    for stamp in (1, 9999999999999):
+        response = api.post(
+            path, headers=auth(r), json={"lat": 12, "lng": 77, "timestamp": stamp}
+        )
+        assert before <= response.raise_for_status().json()["seen_at"] <= time.time()
+    assert (
+        api.post(
+            path, headers=auth(r), json={"lat": 12, "lng": 77, "timestamp": "bad"}
+        ).status_code
+        == 422
+    )

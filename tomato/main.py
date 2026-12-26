@@ -80,8 +80,6 @@ async def problem(request, exc):
 @app.exception_handler(RequestValidationError)
 async def bad_input(request, exc):
     error = exc.errors()[0]
-    if error["loc"] == ("header", "X-Signature"):
-        return failure(401, "BAD_SIGNATURE", "Missing signature")
     return failure(
         422, "INVALID_INPUT", ".".join(map(str, error["loc"])) + " " + error["msg"]
     )

@@ -11,12 +11,11 @@ from .security import User, authenticated, authorize
 router = APIRouter(tags=["Operations"])
 
 
-def project(db, labels=None, search="", focus=""):
+def project(db, search="", focus=""):
     now = time.time()
-    labels = labels or {}
 
     def name(key):
-        return labels.get(key, key[:6].upper())
+        return key[:6].upper()
 
     # Count the whole city in the same snapshot, even when map detail is capped.
     totals = dict(

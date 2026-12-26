@@ -77,7 +77,11 @@ deploy_api() {
       docker rm -f "$name"
     fi
   done
+  # Caddy replaces incoming forwarding headers. Only trust the private Docker network.
+  local proxy_net
+  proxy_net=$(docker network inspect tomato-net --format '{{(index .IPAM.Config 0).Subnet}}')
   docker run -d --name tomato-api "${opts[@]}" --env-file server.env \
+    -e FORWARDED_ALLOW_IPS="${proxy_net:?missing proxy network}" \
     -v tomato-data:/data "tomato:$digest"
   docker run -d --name tomato-proxy "${opts[@]}" -p 80:80 -p 443:443 \
     -v "$root/Caddyfile:/etc/caddy/Caddyfile:ro" -v tomato-certs:/data caddy:2-alpine

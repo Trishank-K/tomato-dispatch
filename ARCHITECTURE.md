@@ -1,6 +1,6 @@
 # Inside Tomato Dispatch
 
-[Run the system](README.md) · [Decision records](docs/decisions.md) · [Demo guide](docs/walkthrough.md) · [50,000-order report](docs/endurance.json)
+[Run the system](README.md) · [Deployment](deploy/README.md) · [50,000-order report](docs/endurance.json)
 
 ## Runtime
 
@@ -78,6 +78,14 @@ erDiagram
 | R-tree search and bounded routing | A spatial filter cuts the candidate set. Two-order batches can be optimized exactly. | ETA uses straight-line distance, a road factor and stop time. Calibrate against observed trips before promising arrival windows. |
 | Shared SSE snapshots and a workflow journal | Subscribers can recover missed status changes without storing every GPS ping. | Historical positions are unavailable. Cross-process changes can take up to the next three-second refresh to appear. |
 | Constrained AI tool selection | The server checks ownership, retrieves order facts and formats the answer. | Questions outside tracking and delay support may need clarification. Model outages fall back to local intent detection. |
+
+### Matching and recovery
+
+A READY transition, journal entry and dispatch job commit together. The worker orders jobs by due time, then READY age and order ID. It searches fresh rider fixes within 5 km, expanding to 10 km after 15 seconds or when local demand exceeds supply with at least five waiting or due jobs. Haversine distance ranks candidates after spatial filtering. Route admission limits added travel to five minutes. Up to four stops use an exhaustive pickup-before-drop-off search. ETA assumes 22 km/h, a 1.25 road factor and 45 seconds per stop.
+
+A missed match backs off for up to five seconds. A release, new fix or movement of at least 100 m from the last advertised position advances nearby sleeping jobs only when the rider has a free slot. All GPS fixes still update tracking. The writer checks the availability sequence after a miss to catch supply that changed during the search. Claims check the deadline under the write lock even when the expiry sweep is late.
+
+Operators can inspect queue pressure and custody alerts at `GET /api/admin/metrics`. Job errors back off for 1, 2, 4 and 8 seconds before quarantine on the fifth failure. Inspect `GET /api/admin/dispatch/failures` and retry a corrected job with `POST /api/admin/dispatch/failures/{id}/retry`. Lock contention does not spend a retry. Before upgrading or pruning history, back up SQLite using its backup API. Migrations [001](tomato/001.sql) and [002](tomato/002.sql) use the database version to preserve existing orders.
 
 ## From payment to delivery
 

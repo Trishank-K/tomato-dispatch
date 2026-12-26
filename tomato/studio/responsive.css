@@ -435,7 +435,17 @@
 }
 @media (max-width: 390px) {
   #riderCard .eta {
-    display: none;
+    min-width: max-content;
+    padding-left: 6px;
+    margin: 0;
+  }
+  #riderCard .riderName strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #riderCard button, #new {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
   nav .ico {
     display: none;
@@ -458,6 +468,30 @@
   }
   .mast h1 {
     font-size: 21px;
+  }
+}
+@media (max-width: 360px) {
+  .stat label {
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .sticker {
+    width: 36px;
+  }
+  .mast h1 {
+    font-size: 18px;
+  }
+  #new {
+    gap: 4px;
+    padding-inline: 9px;
+  }
+  #riderCard {
+    gap: 6px;
+    padding: 8px;
+  }
+  #riderCard .avatar,
+  #riderCard .dish {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -417,11 +417,11 @@ class City:
                             "place",
                             "rider",
                             "claims",
-                            "path",
                             "status",
                         )
                     },
-                    "pickup": o.get("pickup", []),
+                    "path": o["path"] if o["status"] != "DELIVERED" else [],
+                    "pickup": o.get("pickup", []) if o["status"] == "READY" else [],
                     "eta": rows.get(oid, {}).get("eta", 0),
                 }
                 for oid, o in self.orders.items()

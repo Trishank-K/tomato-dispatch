@@ -2,6 +2,8 @@
 
 One Debian 12 VM runs the API and queue worker, Caddy and a private Ollama container. The Mumbai host uses an e2-standard-2, a 30 GB balanced persistent disk, a regional Standard Tier IPv4 address and a custom VPC. Only TCP 80 and 443 are open. The VM has no service account. Caddy handles certificates, redirects HTTP to HTTPS and flushes SSE frames immediately.
 
+Caddy is the only public entry point. The API trusts forwarded client addresses from the private Docker network so evaluation rate limits distinguish clients. Keep the API port unpublished and the network restricted to the deployment containers.
+
 ## Package from a clean commit
 
 Use Bash at the repository root. The archive contains only the runtime files. Instance metadata is readable from the VM, so never put credentials, databases or a local environment file in this archive.
@@ -49,11 +51,11 @@ WEBHOOK_SECRET=whsec_aiopen_r2_test uv run python -m scripts.simulate \
 
 Run `uv run python -m scripts.contract --hosted "https://$DOMAIN"` on a dedicated evaluation instance with no other active riders. It creates disposable accounts and a test order, signs with the public test key and checks the entire delivery over HTTPS. Wait at least 60 seconds after this check before running the simulator in the same area.
 
-On 26 December 2026 the public HTTPS deployment completed 300 deliveries with 100 moving riders in 82.205 seconds. The simulator recorded 1,600 location writes, 300 rejected duplicate claims, a peak load of two orders per rider and a 95th percentile of 2.159 seconds from READY to a successful claim. This was one run with simulated travel. The client spread new orders over 75 seconds.
+[Recorded measurements](../README.md#verification-and-measurements) distinguish live runs from local simulations. The command below reproduces the paced workload. For the mixed burst replace `--duration 100` with `--mixed-capacity --ignore-riders 10`. Use separate fleets or wait for previous riders to go offline.
 
 ```bash
 WEBHOOK_SECRET=whsec_aiopen_r2_test uv run python -m scripts.simulate \
-  --url "https://$DOMAIN" --orders 300 --riders 100 --duration 75 --timeout 120
+  --url "https://$DOMAIN" --orders 300 --riders 100 --duration 100 --timeout 120
 ```
 
 Stopping the VM retains the disk and address. Both can continue to incur charges. After evaluation, export any data you need, remove the DNS record, and release the instance, disk and address when safe. Deleting the boot disk destroys the signing key and local volumes.

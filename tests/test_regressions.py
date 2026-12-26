@@ -143,3 +143,27 @@ def test_due_retry_cannot_overtake_unattempted_job(api, tick):
         .fetchone()[0]
         == 1
     )
+
+
+def test_full_rider_gps_does_not_wake_waiters(api, tick):
+    w = World(api, 1, 1)
+    rider = w.riders[0]
+    first = w.ready()
+    tick()
+    second = w.ready()
+    tick()
+    with transaction() as db:
+        db.execute("UPDATE jobs SET due=due+30 WHERE waiting=1")
+    for accepted, lat in enumerate((12.002, 12.004)):
+        if accepted:
+            w.accept(rider, w.wait(rider)[0]).raise_for_status()
+        w.move(rider, lat).raise_for_status()
+        assert not tick()
+        assert (
+            connection()
+            .execute("SELECT waiting FROM jobs WHERE order_id=?", (second,))
+            .fetchone()[0]
+        )
+    w.change(first, "CANCELLED").raise_for_status()
+    tick()
+    assert w.wait(rider)[0]["order_id"] == second

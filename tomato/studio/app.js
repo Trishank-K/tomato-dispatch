@@ -104,6 +104,10 @@ function page() {
     else a.removeAttribute("aria-current");
     $(a.dataset.tab).hidden = !current;
   }
+  const staticView = view === "benchmarks";
+  $("connection").hidden = staticView;
+  $("offline").hidden = true;
+  $("new").disabled = !staticView && !data;
   if (data) render();
   window.scrollTo(0, 0);
 }
@@ -164,7 +168,7 @@ function timeline(limit) {
 $("activity").innerHTML =
   '<section class="panel events"><div class="panelhead"><h2>Latest events</h2><span class="hint">Bengaluru · IST</span></div><div id="allEvents"></div></section>';
 $("benchmarks").innerHTML =
-  '<p class="hint">Measured on the live deployment · 26 December 2026 · Accelerated simulation</p><div class="tiles">' +
+  '<p class="hint">Live HTTPS tests · 26 December 2026 · Accelerated travel</p><div class="tiles">' +
   [
     [
       "600 / 600",
@@ -174,7 +178,7 @@ $("benchmarks").innerHTML =
     [
       "600",
       "Duplicate claims rejected",
-      "Two requests raced for each offer. All races had one winner, with no observed capacity violations.",
+      "Each rider sent two accepts per offer. All races had one winner, with no observed capacity violations.",
     ],
     [
       "500 / 500",
@@ -331,14 +335,16 @@ function receive(d) {
 }
 async function refresh() {
   try {
-    if (!document.hidden) receive(await api("state"));
+    const interactive = dialog.open && ($("ticket") || modalId);
+    if (!document.hidden && (view !== "benchmarks" || interactive))
+      receive(await api("state"));
   } catch {
     $("connection").className = "badge";
     html($("connection"), "<b></b>Reconnecting");
     $("new").disabled = true;
     $("offline").textContent =
       "Demo updates interrupted. Reconnecting automatically…";
-    $("offline").hidden = false;
+    $("offline").hidden = view === "benchmarks";
   }
   setTimeout(refresh, 1450);
 }
@@ -456,8 +462,18 @@ const options = (list, chosen) =>
         "</option>",
     )
     .join("");
-function newOrder(shop = 0, instant = false) {
-  if (!data) return toast("The demo fleet is starting.");
+async function newOrder(shop = 0, instant = false) {
+  if (!data || view === "benchmarks") {
+    show("Starting demo", "<p>Connecting to the dispatch fleet…</p>");
+    const pending = $("detail").firstChild;
+    try {
+      receive(await api("state"));
+    } catch (err) {
+      if (pending.isConnected) pending.textContent = err.message;
+      return;
+    }
+    if (!dialog.open || !pending.isConnected) return;
+  }
   show(
     instant ? "Run a claim race" : "New demo order",
     '<form id="ticket"><label class="field">Restaurant<select id="shop">' +
@@ -481,7 +497,7 @@ function newOrder(shop = 0, instant = false) {
       "</span></div>";
     $("submitOrder").textContent = race ? "Start race" : "Place demo order";
     $("explain").textContent = race
-      ? "Two simultaneous requests will try to accept the same offer. Watch which one wins."
+      ? "One rider sends two accepts for the same offer at once. Only one can succeed."
       : "See the restaurant prepare your order, then follow a rider to your drop-off. No real charge.";
   };
   $("mode").onchange = $("shop").onchange = summary;
@@ -550,7 +566,7 @@ function updateOrder() {
       '</div><div class="tracker">' +
       (r ? avatar : icon("time")) +
       "<div><strong>" +
-      (r ? r.name : "Waiting for a rider") +
+      (r ? r.name : o.status === "ACCEPTED" ? "Preparing your order" : "Finding a rider") +
       "</strong><small>To " +
       data.places[o.place].name +
       '</small></div><strong id="eta">' +
@@ -580,12 +596,12 @@ function updateOrder() {
                 "</span>",
             )
             .join("") +
-          "</div><p>Two requests competed for one offer. " +
+          "</div><p>One rider sent two accepts for one offer. " +
           (o.claims.filter((v) => v === 200).length === 1
             ? "Only one succeeded."
             : "Waiting for a winner.") +
           "</p>"
-      : "<p>Two claims will compete as soon as the worker sends an offer.</p>",
+      : "<p>The rider will send two accepts when the offer arrives.</p>",
   );
 }
 function openOrder(id, race = false) {
@@ -615,18 +631,14 @@ function openOrder(id, race = false) {
   stream.onmessage = (e) => {
     if (feed !== stream) return;
     const frame = JSON.parse(e.data);
-    if (frame.eta_seconds != null)
-      $("eta").textContent = eta(frame.eta_seconds);
+    $("eta").textContent = frame.rider_id ? eta(frame.eta_seconds) : "";
     const done = frame.status === "DELIVERED";
-    $("stream").textContent = done
-      ? "Delivery confirmed"
-      : frame.online
-        ? "Live tracking · " +
-          frame.location.lat.toFixed(4) +
-          "° N, " +
-          frame.location.lng.toFixed(4) +
-          "° E"
-        : "Live tracking · Waiting for pickup";
+    let message = "Finding a rider";
+    if (frame.status === "ACCEPTED") message = "Kitchen preparing order";
+    else if (frame.online === false) message = "Rider GPS offline";
+    else if (frame.location)
+      message = frame.location.lat.toFixed(4) + "° N, " + frame.location.lng.toFixed(4) + "° E";
+    $("stream").textContent = done ? "Delivery confirmed" : "Live tracking · " + message;
     if (done) {
       stream.close();
       $("locate").hidden = true;
@@ -654,7 +666,7 @@ function openOrder(id, race = false) {
         .replace("is PLACED", "has been placed");
       const tools = document.createElement("small");
       tools.textContent =
-        (res.planner === "ollama" ? "Ollama" : "Local classifier") +
+        (({ollama: "Ollama", fallback: "Local fallback", local: "Local classifier"})[res.planner] ?? "Unknown planner") +
         " · " +
         res.tools.join(" → ");
       answer.append(tools);
@@ -674,7 +686,7 @@ function openOrder(id, race = false) {
 $("about").onclick = $("help").onclick = () => {
   show(
     "How it works",
-    '<h3>A shared demo city</h3><p>This illustrated map simulates Bengaluru. Orders, payments and GPS updates go through a separate copy of the dispatch API. Visitors share the demo, and it resets after 90 seconds without viewers.</p><h3>Follow a delivery</h3><p>Select an order or a rider on the map. Track the order for live updates, support answers and the results of two concurrent claims. Travel is accelerated. ETAs assume normal riding speed.</p><h3>Try it yourself</h3><p>Create an order with a simulated payment, or run a race to skip preparation. No account or payment details are needed.</p><button class="primary wide" id="tryRace">' +
+    '<h3>A shared demo city</h3><p>This illustrated map simulates Bengaluru. Orders, payments and GPS updates go through a separate copy of the dispatch API. Visitors share the demo, and it resets after 90 seconds without viewers.</p><h3>Follow a delivery</h3><p>Select an order or a rider on the map. Track the order for live updates, support answers and the results of two simultaneous accepts by the same rider. Travel is accelerated. ETAs assume normal riding speed.</p><h3>Try it yourself</h3><p>Create an order with a simulated payment, or run a race to skip preparation. No account or payment details are needed.</p><button class="primary wide" id="tryRace">' +
       icon("bolt") +
       'Run a claim race</button><a class="outline wide hor" href="/docs" target="_blank" rel="noopener">Explore the evaluator API ' +
       icon("out") +

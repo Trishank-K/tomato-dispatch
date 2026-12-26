@@ -19,6 +19,15 @@ class Point(Model):
     lng: float = Field(ge=-180, le=180, strict=True)
 
 
+class LocationPing(Point):
+    timestamp: float | None = Field(
+        default=None,
+        strict=True,
+        ge=0,
+        description="Optional device time. Freshness uses server receipt time.",
+    )
+
+
 class Seed(Model):
     model_config = ConfigDict(
         json_schema_extra={

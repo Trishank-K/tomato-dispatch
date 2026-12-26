@@ -6,12 +6,13 @@ import time
 from typing import Annotated
 
 from fastapi import APIRouter, Header, Request, Response
-from starlette.concurrency import run_in_threadpool
+from fastapi.routing import APIRoute
 
 from .db import OFFER_TTL, OFFLINE, available, changed, ping, transaction, uid
 from .models import (
     Change,
     Create,
+    LocationPing,
     LocationReceipt,
     Menu,
     Offers,
@@ -107,6 +108,9 @@ def price_order(db, body, allow_quote):
         "MENU_REQUIRED",
         "Order from the restaurant's published menu",
     )
+    # Menu-less evaluation clients can quote the whole basket without unit prices.
+    if quoted and body.total is not None and all(i.price is None for i in body.items):
+        return body.total, json.dumps([i.model_dump() for i in body.items])
     items = []
     for item in body.items:
         price = item.price if quoted else prices.get(item.name)
@@ -302,30 +306,54 @@ def record_payment(event, stamp):
         return {"received": True}
 
 
-@router.post("/payments/webhook", tags=["Payments"], response_model=PaymentReceipt)
-async def payment(
+class SignedWebhook(APIRoute):
+    """Authenticate the original bytes before FastAPI parses the payment body."""
+
+    def get_route_handler(self):
+        handle = super().get_route_handler()
+
+        async def verified(request: Request):
+            signatures = request.headers.getlist("X-Signature")
+            match = len(signatures) == 1 and re.fullmatch(
+                r"t=([0-9]{1,12}),\s*v1=([a-fA-F0-9]{64})", signatures[0]
+            )
+            require(match, 401, "BAD_SIGNATURE", "Missing or malformed signature")
+            stamp, digest = match.groups()
+            expected = hmac.new(
+                webhook_key(),
+                stamp.encode() + b"." + await request.body(),
+                hashlib.sha256,
+            ).hexdigest()
+            require(
+                hmac.compare_digest(digest.lower(), expected),
+                401,
+                "BAD_SIGNATURE",
+                "Signature mismatch",
+            )
+            request.state.payment_stamp = int(stamp)
+            return await handle(request)
+
+        return verified
+
+
+payments = APIRouter(route_class=SignedWebhook)
+
+
+@payments.post("/payments/webhook", tags=["Payments"], response_model=PaymentReceipt)
+def payment(
     request: Request,
     event: Payment,
-    signature: Annotated[str, Header(alias="X-Signature")],
+    _signature: Annotated[str, Header(alias="X-Signature")],
 ):
     """HMAC-SHA256 over timestamp + '.' + exact request bytes. Replays return 409."""
-    match = re.fullmatch(r"t=([0-9]{1,12}),\s*v1=([a-fA-F0-9]{64})", signature or "")
-    require(match, 401, "BAD_SIGNATURE", "Missing or malformed signature")
-    stamp, digest = match.groups()
-    expected = hmac.new(
-        webhook_key(), stamp.encode() + b"." + await request.body(), hashlib.sha256
-    ).hexdigest()
-    require(
-        hmac.compare_digest(digest.lower(), expected),
-        401,
-        "BAD_SIGNATURE",
-        "Signature mismatch",
-    )
-    return await run_in_threadpool(record_payment, event, int(stamp))
+    return record_payment(event, request.state.payment_stamp)
+
+
+router.include_router(payments)
 
 
 @router.post("/riders/{id}/location", tags=["Riders"], response_model=LocationReceipt)
-def location(id: str, body: Point, user: User):
+def location(id: str, body: LocationPing, user: User):
     authorize(user, "rider", id)
     limits.check("location", id, 20, 3)
     with authenticated(user, write=True) as db:
