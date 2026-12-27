@@ -1,0 +1,252 @@
+{
+  "linux_runs": [
+    {
+      "build": "before",
+      "orders": 300,
+      "riders": 100,
+      "delivered": 300,
+      "location_writes": 200,
+      "ignored_offers": 0,
+      "mixed_capacity": true,
+      "speed_kmh": 0,
+      "ready_to_offer_max_s": 2.831,
+      "duplicate_claims_rejected": 300,
+      "peak_load": 2,
+      "ready_to_offer_p95_s": 2.441,
+      "ready_to_claim_p95_s": 2.985,
+      "elapsed_s": 9.749
+    },
+    {
+      "build": "after",
+      "orders": 300,
+      "riders": 100,
+      "delivered": 300,
+      "location_writes": 200,
+      "ignored_offers": 0,
+      "mixed_capacity": true,
+      "speed_kmh": 0,
+      "ready_to_offer_max_s": 0.052,
+      "duplicate_claims_rejected": 300,
+      "peak_load": 2,
+      "ready_to_offer_p95_s": 0.032,
+      "ready_to_claim_p95_s": 1.322,
+      "elapsed_s": 11.862
+    },
+    {
+      "build": "after",
+      "orders": 300,
+      "riders": 100,
+      "delivered": 300,
+      "location_writes": 200,
+      "ignored_offers": 0,
+      "mixed_capacity": true,
+      "speed_kmh": 0,
+      "ready_to_offer_max_s": 0.083,
+      "duplicate_claims_rejected": 300,
+      "peak_load": 2,
+      "ready_to_offer_p95_s": 0.022,
+      "ready_to_claim_p95_s": 1.414,
+      "elapsed_s": 11.351
+    },
+    {
+      "build": "before",
+      "orders": 300,
+      "riders": 100,
+      "delivered": 300,
+      "location_writes": 200,
+      "ignored_offers": 0,
+      "mixed_capacity": true,
+      "speed_kmh": 0,
+      "ready_to_offer_max_s": 4.571,
+      "duplicate_claims_rejected": 300,
+      "peak_load": 2,
+      "ready_to_offer_p95_s": 4.436,
+      "ready_to_claim_p95_s": 5.164,
+      "elapsed_s": 11.271
+    },
+    {
+      "build": "before",
+      "orders": 300,
+      "riders": 100,
+      "delivered": 300,
+      "location_writes": 300,
+      "ignored_offers": 0,
+      "mixed_capacity": true,
+      "speed_kmh": 0,
+      "ready_to_offer_max_s": 5.612,
+      "duplicate_claims_rejected": 300,
+      "peak_load": 2,
+      "ready_to_offer_p95_s": 5.063,
+      "ready_to_claim_p95_s": 5.943,
+      "elapsed_s": 12.529
+    },
+    {
+      "build": "after",
+      "orders": 300,
+      "riders": 100,
+      "delivered": 300,
+      "location_writes": 200,
+      "ignored_offers": 0,
+      "mixed_capacity": true,
+      "speed_kmh": 0,
+      "ready_to_offer_max_s": 0.097,
+      "duplicate_claims_rejected": 300,
+      "peak_load": 2,
+      "ready_to_offer_p95_s": 0.035,
+      "ready_to_claim_p95_s": 1.359,
+      "elapsed_s": 9.957
+    }
+  ],
+  "live_overlap": {
+    "c3d47fe": {
+      "paced": {
+        "start_utc": "2026-12-27T06:39:07.625+00:00",
+        "end_utc": "2026-12-27T06:40:53.053+00:00",
+        "result": {
+          "orders": 300,
+          "riders": 100,
+          "delivered": 300,
+          "location_writes": 2100,
+          "ignored_offers": 0,
+          "mixed_capacity": false,
+          "speed_kmh": 0,
+          "ready_to_offer_max_s": 4.082,
+          "duplicate_claims_rejected": 300,
+          "peak_load": 2,
+          "ready_to_offer_p95_s": 2.088,
+          "ready_to_claim_p95_s": 3.344,
+          "elapsed_s": 105.184
+        },
+        "request_p95_s": {
+          "POST location": 0.9046,
+          "POST orders": 0.8425,
+          "POST accept": 0.3981
+        }
+      },
+      "mixed": {
+        "start_utc": "2026-12-27T06:39:25.580+00:00",
+        "end_utc": "2026-12-27T06:40:24.254+00:00",
+        "result": {
+          "orders": 300,
+          "riders": 100,
+          "delivered": 300,
+          "location_writes": 1100,
+          "ignored_offers": 16,
+          "mixed_capacity": true,
+          "speed_kmh": 0,
+          "ready_to_offer_max_s": 4.279,
+          "duplicate_claims_rejected": 300,
+          "peak_load": 2,
+          "ready_to_offer_p95_s": 3.588,
+          "ready_to_claim_p95_s": 30.537,
+          "elapsed_s": 58.441
+        },
+        "request_p95_s": {
+          "POST location": 1.6468,
+          "POST orders": 1.682,
+          "POST accept": 1.675
+        }
+      },
+      "tracking": {
+        "start_utc": "2026-12-27T06:39:34.895+00:00",
+        "end_utc": "2026-12-27T06:40:04.276+00:00",
+        "result": {
+          "streams": 500,
+          "orders": 100,
+          "client_send_to_event_s": {
+            "median": 0.3963,
+            "p95": 0.6554,
+            "p99": 0.8885,
+            "max": 0.9598
+          },
+          "server_seen_to_event_s": {
+            "median": 0.2506,
+            "p95": 0.3376,
+            "p99": 0.3808,
+            "max": 0.3968
+          }
+        },
+        "request_p95_s": {
+          "POST orders": 0.529,
+          "POST accept": 0.2508,
+          "POST location": 0.5354
+        }
+      }
+    },
+    "8f879d6": {
+      "paced": {
+        "start_utc": "2026-12-27T07:20:23.470+00:00",
+        "end_utc": "2026-12-27T07:22:09.574+00:00",
+        "result": {
+          "orders": 300,
+          "riders": 100,
+          "delivered": 300,
+          "location_writes": 2100,
+          "ignored_offers": 0,
+          "mixed_capacity": false,
+          "speed_kmh": 0,
+          "ready_to_offer_max_s": 0.578,
+          "duplicate_claims_rejected": 300,
+          "peak_load": 2,
+          "ready_to_offer_p95_s": 0.039,
+          "ready_to_claim_p95_s": 2.237,
+          "elapsed_s": 105.873
+        },
+        "request_p95_s": {
+          "POST location": 0.9573,
+          "POST orders": 0.731,
+          "POST accept": 0.3707
+        }
+      },
+      "mixed": {
+        "start_utc": "2026-12-27T07:20:41.564+00:00",
+        "end_utc": "2026-12-27T07:21:39.555+00:00",
+        "result": {
+          "orders": 300,
+          "riders": 100,
+          "delivered": 300,
+          "location_writes": 1100,
+          "ignored_offers": 17,
+          "mixed_capacity": true,
+          "speed_kmh": 0,
+          "ready_to_offer_max_s": 0.17,
+          "duplicate_claims_rejected": 300,
+          "peak_load": 2,
+          "ready_to_offer_p95_s": 0.071,
+          "ready_to_claim_p95_s": 30.401,
+          "elapsed_s": 57.723
+        },
+        "request_p95_s": {
+          "POST location": 1.9008,
+          "POST orders": 1.9426,
+          "POST accept": 1.9369
+        }
+      },
+      "tracking": {
+        "start_utc": "2026-12-27T07:20:50.814+00:00",
+        "end_utc": "2026-12-27T07:21:16.494+00:00",
+        "result": {
+          "streams": 500,
+          "orders": 100,
+          "client_send_to_event_s": {
+            "median": 0.3181,
+            "p95": 0.6235,
+            "p99": 0.6951,
+            "max": 0.7828
+          },
+          "server_seen_to_event_s": {
+            "median": 0.2069,
+            "p95": 0.2891,
+            "p99": 0.3387,
+            "max": 0.3561
+          }
+        },
+        "request_p95_s": {
+          "POST orders": 0.4857,
+          "POST accept": 0.2607,
+          "POST location": 0.5474
+        }
+      }
+    }
+  }
+}

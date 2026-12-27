@@ -1,6 +1,6 @@
 # Inside Tomato Dispatch
 
-[Run the system](README.md) · [Deployment](deploy/README.md) · [50,000-order report](docs/endurance.json)
+[Run the system](README.md) · [Deployment](deploy/README.md) · [Benchmarks](BENCHMARKS.md) · [50,000-order local report](docs/benchmarks/endurance.json)
 
 ## Runtime
 
@@ -84,6 +84,8 @@ erDiagram
 A READY transition, journal entry and dispatch job commit together. The worker orders jobs by due time, then READY age and order ID. It searches fresh rider fixes within 5 km, expanding to 10 km after 15 seconds or when local demand exceeds supply with at least five waiting or due jobs. Haversine distance ranks candidates after spatial filtering. Route admission limits added travel to five minutes. Up to four stops use an exhaustive pickup-before-drop-off search. ETA assumes 22 km/h, a 1.25 road factor and 45 seconds per stop.
 
 After a commit adds or advances work, an event wakes the local worker. It also checks the durable queue every 50 ms for deadlines and changes from other processes. HTTP writers queue behind one local lock so only one of them competes with the worker for the write lock at a time. This reduces reservation delays during GPS and checkout bursts. SQLite still serializes all writes with `BEGIN IMMEDIATE`.
+
+The [scheduling comparison](BENCHMARKS.md#dispatch-scheduling) measures the trade-off. Under overlapping traffic the worker made offers sooner, while some HTTP writes took longer. The claim still depends on when a rider polls and responds.
 
 A missed match backs off for up to five seconds. A release, new fix or movement of at least 100 m from the last advertised position advances nearby sleeping jobs only when the rider has a free slot. All GPS fixes still update tracking. The writer checks the availability sequence after a miss to catch supply that changed during the search. Claims check the deadline under the write lock even when the expiry sweep is late.
 

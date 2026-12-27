@@ -1,0 +1,83 @@
+{
+  "mode": "service-layer, serial waves, no HTTP or travel delay",
+  "python": "3.13.18",
+  "platform": "Linux",
+  "sqlite": "3.46.1",
+  "orders": 50000,
+  "wave": 25,
+  "riders": 100,
+  "elapsed_s": 195.559,
+  "orders_per_second": 255.68,
+  "location_writes": 3900,
+  "peak_load": 2,
+  "offer_ms": {
+    "50": 28.77,
+    "95": 44.35,
+    "99": 96.7,
+    "100": 227.7
+  },
+  "database_bytes": 107810816,
+  "checks": {
+    "delivered": 50000,
+    "payments": 50000,
+    "closed_offers": 50000,
+    "invalid_assignment_histories": 0,
+    "remaining_jobs": 0,
+    "dead_letters": 0,
+    "live_reservations": 0,
+    "integrity": "ok",
+    "foreign_key_failures": 0
+  },
+  "windows": [
+    {
+      "completed": 5000,
+      "seconds": 17.901,
+      "p95_offer_ms": 38.0
+    },
+    {
+      "completed": 10000,
+      "seconds": 21.739,
+      "p95_offer_ms": 71.02
+    },
+    {
+      "completed": 15000,
+      "seconds": 21.186,
+      "p95_offer_ms": 62.57
+    },
+    {
+      "completed": 20000,
+      "seconds": 19.803,
+      "p95_offer_ms": 49.49
+    },
+    {
+      "completed": 25000,
+      "seconds": 19.167,
+      "p95_offer_ms": 39.68
+    },
+    {
+      "completed": 30000,
+      "seconds": 18.741,
+      "p95_offer_ms": 38.19
+    },
+    {
+      "completed": 35000,
+      "seconds": 19.781,
+      "p95_offer_ms": 42.29
+    },
+    {
+      "completed": 40000,
+      "seconds": 18.834,
+      "p95_offer_ms": 40.35
+    },
+    {
+      "completed": 45000,
+      "seconds": 19.13,
+      "p95_offer_ms": 38.09
+    },
+    {
+      "completed": 50000,
+      "seconds": 19.277,
+      "p95_offer_ms": 40.01
+    }
+  ]
+}

@@ -1,8 +1,10 @@
 # Tomato Dispatch
 
-[Live dispatch](https://tomato.trishank.me/) · [API docs](https://tomato.trishank.me/docs) · [Health](https://tomato.trishank.me/health) · [Architecture](ARCHITECTURE.md) · [Deployment](deploy/README.md)
+[Live dispatch](https://tomato.trishank.me/) · [API docs](https://tomato.trishank.me/docs) · [Health](https://tomato.trishank.me/health) · [Architecture](ARCHITECTURE.md) · [Benchmarks](BENCHMARKS.md) · [Deployment](deploy/README.md)
 
 Tomato offers paid, ready orders to nearby riders and streams their progress to customers. FastAPI handles HTTP and SSE. A separate worker reads a durable SQLite queue. An R-tree narrows the rider search, and database constraints enforce one live offer per order and each rider’s capacity.
+
+**300 orders, 100 moving riders, 105.15 seconds.** In the [public HTTPS benchmark](BENCHMARKS.md#production-dispatch), the simulator verified every delivery from the customer’s account. It raced two requests for each offer and observed one successful claim every time. The 95th percentile from READY to first offer was **15.9 ms**.
 
 **Try it without signing in.** Select **New order** on the live site. Follow the rider on the illustrated Bengaluru map, ask about the ETA, or select **Claim race** to send two simultaneous accepts from the same rider. One succeeds and the duplicate receives HTTP 409. The shared demo uses a separate database, simulated payments and accelerated travel. ETAs assume ordinary riding speed. After 90 seconds without viewers the simulation shuts down.
 
@@ -31,7 +33,7 @@ With `ENABLE_EVAL=true`, execute `POST /api/eval/actors` in Swagger.
 Each actor gets a fresh 24-hour JWT. Paste the token alone into **Authorize** or send `Authorization: Bearer <token>`. Sign out before changing roles. All paths below start with `/api`.
 
 1. **Customer** — Use `customers[0].token`. Send `POST /orders` with `Idempotency-Key: lunch-42` and `{"restaurant_id":"<restaurants[0].id>","total":25000}`. The default drop-off is the customer’s seeded location. An identical retry returns the same order. Changing the payload with the same key returns 409.
-2. **Payment** — Send `POST /payments/webhook` with `{"id":"evt-42","type":"payment.succeeded","data":{"order_id":"<id>","amount":25000}}`. The `X-Signature` header is `t=<unix seconds>,v1=<hex HMAC-SHA256>` over the timestamp, a period and the exact body bytes. The public evaluation key is `whsec_aiopen_r2_test`. See the [independent signing example](scripts/contract.py). Invalid signatures, timestamps outside five minutes, incorrect amounts and replays are rejected.
+2. **Payment** — Send `POST /payments/webhook` with `{"id":"evt-<id>","type":"payment.succeeded","data":{"order_id":"<id>","amount":25000}}`. Replace both `<id>` placeholders with the new order ID so each payment has a unique event ID. The `X-Signature` header is `t=<unix seconds>,v1=<hex HMAC-SHA256>` over the timestamp, a period and the exact body bytes. The public evaluation key is `whsec_aiopen_r2_test`. See the [independent signing example](scripts/contract.py). Invalid signatures, timestamps outside five minutes, incorrect amounts and replays are rejected.
 3. **Restaurant** — Use `restaurants[0].token`. Send `POST /orders/{id}/status` with `{"status":"ACCEPTED"}`, then `READY`. The worker dispatches asynchronously.
 4. **Rider** — Use the matching rider token. Send `POST /riders/{id}/location` with `{"lat":12.97,"lng":77.59}` every five seconds. A numeric device timestamp is optional. Server receipt time determines freshness. Read `GET /riders/{id}/offers`, then `POST /riders/{id}/offers/{offerId}/accept` within 30 seconds. Report `PICKED_UP` and `DELIVERED` through the order status endpoint.
 5. **Customer** — Read `GET /orders/{id}` or subscribe to `GET /orders/{id}/track` with a bearer token and `Accept: text/event-stream`. Reconnect with `Last-Event-ID` for missed status changes. Send `POST /support/ask` with `{"order_id":"<id>","question":"Why is it late?"}`.
@@ -53,7 +55,7 @@ Amounts are positive integer minor units. Production orders use prices published
 
 ## Verification and measurements
 
-The following tests each start an isolated server. Set `REAL_TIMERS=1` for the wall-clock offer expiry and offline test. The [CI workflow](.github/workflows/ci.yml) includes the browser, Docker recovery and mixed-capacity checks.
+Run these checks locally. The HTTP scripts start temporary servers with fresh databases. Set `REAL_TIMERS=1` for the wall-clock offer expiry and offline test. The [CI workflow](.github/workflows/ci.yml) also checks browser behavior and Docker recovery.
 
 ```sh
 uv run python -m pytest -q
@@ -65,19 +67,18 @@ uv run python -m scripts.fanout
 
 The simulator defaults to 200 orders and 100 moving riders. It signs mock payments, polls offers, races accepts and reads back each customer’s final order.
 
-On 27 December, three runs per build in fresh two-CPU Linux containers compared the dispatch scheduling change with `c3d47fe`. Each run used `scripts.simulate --orders 300 --riders 100 --mixed-capacity` against the container. Median run p95 from READY to first offer fell from 4.436 s to 32 ms. Median run p95 to claim fell from 5.164 s to 1.359 s. Total elapsed time was similar (11.271 s versus 11.351 s). All 1,800 orders were delivered with no duplicate assignments or capacity violations.
+### Production results · 27 December 2026
 
-The results below are historical measurements from 26 December 2026. Travel was accelerated. The live tests preceded the public demo rollout.
+Across 13 stages on `8f879d6`, the public API returned **479,190 HTTP responses**. The simulator verified **7,950 deliveries** with no observed double assignments, capacity violations or HTTP 5xx responses. These were synthetic orders with signed mock payments and accelerated travel.
 
-| Workload | Result | Timing |
-|---|---|---|
-| Live HTTPS, 100 riders, 300 orders spread over 100 seconds | 300 delivered, 300 duplicate accepts rejected | 106.743 s elapsed, 146 ms p95 to offer |
-| Live HTTPS, mixed capacity, 10 riders ignoring offers | 300 delivered, 300 duplicate accepts rejected, 16 offers ignored | 57.145 s elapsed, 263 ms p95 to offer |
-| Live SSE, five viewers for each of 100 orders | 500/500 correct GPS and ETA updates | 1.003 s p95 during overlapping load |
-| [Local HTTP, 300 orders](docs/http-simulation.json) | 300 delivered, peak load two | 104.935 s elapsed, 97 ms p95 to offer |
-| [Local service-layer endurance](docs/endurance.json) | 50,000 deliveries, matching payments, zero invalid assignment histories | 824.525 s elapsed |
+| Workload | Result |
+|---|---|
+| 900 orders, 300 riders | All three runs delivered within 120 s. Final customer checks finished at 120.45 s, 121.24 s and 112.43 s. |
+| 3,000 orders over 15 minutes, 200 riders | All delivered. READY to first offer took 24.3 ms at p95. |
+| 1,000 concurrent SSE connections for five minutes | 60,000 of 60,000 GPS updates received with ETA changes. Send-to-event latency was 98.5 ms at p95. |
+| 50 offers left to expire | All late claims returned 409. All replacements went to different riders within 55 ms of expiry. |
 
-The live runs overlapped in part. Neither dispatch run observed a double assignment or capacity violation. Offer latency starts at READY. Successful claim p95 rose from 2.678 s to 30.282 s when riders ignored offers. The SSE timing uses server and client clocks. The local fan-out command checks the same pattern on loopback. The endurance test uses a real database and excludes HTTP, signature parsing, travel and streaming. Reproduce it with `uv run python -m scripts.endurance --orders 50000 --output data/endurance.json`.
+See [benchmark methods and limits](BENCHMARKS.md) for claim latency, the effect of client connection limits, the separate local 50,000-order test and [commands to verify the evidence](BENCHMARKS.md#verify-the-results).
 
 ## AI support and usage log
 
@@ -91,3 +92,4 @@ The server checks ownership, binds `get_order` to the requested order and valida
 | 26 Dec 2026 | Codex reproduced scheduling, recovery and proxy issues, implemented fixes, deployed the API and built the isolated interactive demo. Checks included live HTTPS deliveries, tracking and browser tests. |
 | 26 Dec 2026 | Gemini Neon High independently reviewed the brief, code and UI, and ran edge cases. Codex checked its findings, revised validation, dispatch wakeups and tracking, and added regression tests. |
 | 27 Dec 2026 | Codex profiled writer contention, revised dispatch scheduling, tested commit and rollback notifications, and benchmarked the change. |
+| 27 Dec 2026 | Codex ran the extended local and production tests, checked delivery and conflict counts, and prepared the benchmark report and sanitized measurements. |
