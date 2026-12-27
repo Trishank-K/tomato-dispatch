@@ -63,8 +63,8 @@ erDiagram
 | Records | What must stay true |
 |---|---|
 | `actors`, `menu`, `orders` | The customer and restaurant are separate actor references. Each customer has one order per idempotency key. A stored request detects conflicting retries. Item prices are frozen at purchase. |
-| `payments` | Both the event ID and order ID are unique. The receipt and the paid timestamp commit together. Restaurant acceptance requires payment. |
-| `fixes`, `geo`, `availability` | Each rider has one current GPS fix. Triggers keep its R-tree coordinates in sync. The availability sequence lets a worker detect nearby supply changes during a search. |
+| `payments`, `refund_requests` | Both event and order IDs are unique. A receipt commits with either the paid timestamp or a refund request if cancellation won the race. A subsequent cancellation of a paid order queues its refund in the cancellation transaction. |
+| `fixes`, `geo`, `availability`, `rider_motion` | Each rider has one current fix, an optional monotonic sequence and a speed estimate. Triggers keep R-tree coordinates in sync. The separate availability sequence tells workers when nearby supply changes. |
 | `jobs`, `dead_letters` | An unassigned READY order has a scheduled job until it is claimed or quarantined. The job deadline doubles as the pending offer's expiry. Cancellation removes any outstanding work. |
 | `offers`, `orders.rider` | A partial unique index permits at most one PENDING or ASSIGNED offer per order. A trigger counts both states against rider capacity. An assignment requires a matching reservation. |
 | `events` | Each workflow change gets a sequence number for SSE replay. A recovery clears the current rider while preserving the assignment history. GPS fixes remain latest-only. |
@@ -81,7 +81,13 @@ erDiagram
 
 ### Matching and recovery
 
-A READY transition, journal entry and dispatch job commit together. The worker orders jobs by due time, then READY age and order ID. It searches fresh rider fixes within 5 km, expanding to 10 km after 15 seconds or when local demand exceeds supply with at least five waiting or due jobs. Haversine distance ranks candidates after spatial filtering. Route admission limits added travel to five minutes. Up to four stops use an exhaustive pickup-before-drop-off search. ETA assumes 22 km/h, a 1.25 road factor and 45 seconds per stop.
+A READY transition, journal entry and dispatch job commit together. The worker orders jobs by due time, then READY age and order ID. It searches fresh rider fixes within 5 km, expanding to 10 km after 15 seconds or when local demand exceeds supply with at least five waiting or due jobs. Haversine distance ranks candidates after spatial filtering. Route admission limits added travel to five minutes at a reference speed of 22 km/h. Up to four stops use an exhaustive pickup-before-drop-off search.
+
+Each reservation stores the radius needed for that match in `offer_terms`. Offers within 5 km keep the base radius. A match farther away uses the 10 km limit. Older offers without terms use 5 km. Under the writer lock a claim rechecks ownership, deadline, freshness, distance and detours against the other pending and assigned orders. A rider rejection or failed eligibility check closes the offer, frees capacity and requeues the order atomically. The original deadline plus a 10-second cooldown prevents immediate reoffers to the same rider.
+
+Live ETA starts at 22 km/h and combines 70% of the prior estimate with 30% of the latest speed, bounded to 6–45 km/h before smoothing. The estimate ignores intervals under two seconds, movement below eight metres and jumps above 80 km/h. A gap of 60 seconds resets the estimate. The server times the fixes. The route, support answer, dashboard and SSE use the same 1.25 road factor and 45 seconds per stop.
+
+The [additional tables](tomato/extensions.sql) are created if absent, without rewriting existing v2 data. Refund tracking begins with new cancellations and receipts. Operators can reconcile the oldest 100 unresolved requests at a time. A provider reference is unique and repeating the same confirmation is idempotent.
 
 After a commit adds or advances work, an event wakes the local worker. It also checks the durable queue every 50 ms for deadlines and changes from other processes. HTTP writers queue behind one local lock so only one of them competes with the worker for the write lock at a time. This reduces reservation delays during GPS and checkout bursts. SQLite still serializes all writes with `BEGIN IMMEDIATE`.
 
@@ -110,12 +116,15 @@ sequenceDiagram
   W->>DB: Acquire writer and recheck job, GPS and load
   W->>DB: Reserve PENDING and set 30 s deadline
   R->>H: Poll inbox
-  alt Claim before deadline
+  alt Eligible claim before deadline
     R->>H: Accept
+    H->>DB: Recheck deadline, fresh GPS, radius and batch
     H->>DB: Convert slot, assign once, remove job
     DB-->>C: Committed state via SSE
     R->>H: PICKED_UP, GPS, DELIVERED
     H->>DB: Close reservation, wake waiters
+  else Rejection or changed eligibility
+    H->>DB: Close reservation and requeue immediately
   else Deadline reached
     H-->>R: Late accept returns 409
     W->>DB: Retire elapsed reservations and rotate candidates

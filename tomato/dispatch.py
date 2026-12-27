@@ -139,7 +139,8 @@ def nearest(db, job, now):
             continue
         rows = load(db, rider) if fix["used"] else []
         if compatible(rows, job, fix):
-            return rider, fix["seen"], rows
+            radius = SURGE_KM if fix["km"] > BASE_KM else BASE_KM
+            return rider, fix["seen"], rows, radius
     return None
 
 
@@ -235,7 +236,7 @@ def step():
             ).fetchone():
                 return True
             if choice:
-                rider, seen, rows = choice
+                rider, seen, rows, radius = choice
                 if (
                     not db.execute(
                         """SELECT 1 FROM fixes f JOIN actors a ON a.id=f.rider
@@ -246,9 +247,14 @@ def step():
                 ):
                     return True
                 due = now + OFFER_TTL
+                offer_id = uid()
                 db.execute(
                     "INSERT INTO offers VALUES(?,?,?,?,'PENDING')",
-                    (uid(), oid, rider, due),
+                    (offer_id, oid, rider, due),
+                )
+                db.execute(
+                    "INSERT INTO offer_terms(offer_id,radius_km) VALUES(?,?)",
+                    (offer_id, radius),
                 )
             else:
                 arrivals = db.execute(

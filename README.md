@@ -4,7 +4,7 @@
 
 Tomato offers paid, ready orders to nearby riders and streams their progress to customers. FastAPI handles HTTP and SSE. A separate worker reads a durable SQLite queue. An R-tree narrows the rider search, and database constraints enforce one live offer per order and each rider’s capacity.
 
-**300 orders, 100 moving riders, 105.15 seconds.** In the [public HTTPS benchmark](BENCHMARKS.md#production-dispatch), the simulator verified every delivery from the customer’s account. It raced two requests for each offer and observed one successful claim every time. The 95th percentile from READY to first offer was **15.9 ms**.
+**300 orders, 100 moving riders, 105.15 seconds.** In the [public HTTPS benchmark on `8f879d6`](BENCHMARKS.md#production-dispatch), the simulator verified every delivery from the customer’s account. It raced two requests for each offer and observed one successful claim every time. The 95th percentile from READY to first offer was **15.9 ms**.
 
 **Try it without signing in.** Select **New order** on the live site. Follow the rider on the illustrated Bengaluru map, ask about the ETA, or select **Claim race** to send two simultaneous accepts from the same rider. One succeeds and the duplicate receives HTTP 409. The shared demo uses a separate database, simulated payments and accelerated travel. ETAs assume ordinary riding speed. After 90 seconds without viewers the simulation shuts down.
 
@@ -40,6 +40,16 @@ Each actor gets a fresh 24-hour JWT. Paste the token alone into **Authorize** or
 6. **Admin** — On your local API host run `uv run python -m tomato.security admin`. Enter the returned token at [Operations](http://127.0.0.1:8000/ops/) to inspect rider capacity, batched routes and activity. The public seeder cannot create admins.
 
 Amounts are positive integer minor units. Production orders use prices published by the restaurant through `PUT /restaurants/{id}/menu`. Only evaluation customers ordering from a menu-less evaluation restaurant can submit a total alone, fully priced items, or a total with entirely unpriced item descriptions. A published menu always takes precedence. Disable evaluation and replace the public payment key before handling real orders.
+
+### Rider and operator controls
+
+All paths below use the same `/api` prefix and bearer tokens.
+
+* Send an optional `seq` with GPS updates, for example `{"lat":12.97,"lng":77.59,"seq":42}`. Persist the counter across restarts. Once enabled for a rider, missing or non-increasing sequences return `409 STALE_LOCATION` without refreshing the 60-second heartbeat. The server reports the last accepted sequence in the error message.
+* A rider can call `POST /riders/{id}/offers/{offerId}/reject` before expiry to release the slot immediately. Acceptance rechecks the original pickup radius, current route and GPS freshness. An invalidated offer returns 409 and wakes the worker. Poll again for a new offer ID.
+* Live ETAs use recent GPS speed when available. [Routing and filtering](ARCHITECTURE.md#matching-and-recovery) describe the fallback, limits and detour policy.
+* Paid cancellations and valid late payment receipts enter a durable refund queue. Admins read `GET /admin/refunds` and record an external confirmation with `POST /admin/refunds/{order_id}/resolve` and `{"reference":"provider-42"}`. The mock provider has no money-transfer API. A late receipt still returns 409 and leaves the order cancelled.
+* Scrape `GET /admin/metrics/prometheus` with an admin bearer token for Prometheus text gauges. The existing `GET /admin/metrics` returns JSON and custody details. The scrape omits personal identifiers and latency gauges with no samples.
 
 ## Feature status
 
@@ -93,3 +103,4 @@ The server checks ownership, binds `get_order` to the requested order and valida
 | 26 Dec 2026 | Gemini Neon High independently reviewed the brief, code and UI, and ran edge cases. Codex checked its findings, revised validation, dispatch wakeups and tracking, and added regression tests. |
 | 27 Dec 2026 | Codex profiled writer contention, revised dispatch scheduling, tested commit and rollback notifications, and benchmarked the change. |
 | 27 Dec 2026 | Codex ran the extended local and production tests, checked delivery and conflict counts, and prepared the benchmark report and sanitized measurements. |
+| 27 Dec 2026 | Codex implemented claim revalidation, offer rejection, GPS ordering, adaptive ETAs, refund reconciliation and Prometheus gauges. [Motion and payment tests](tests/test_motion_and_refunds.py) and [dispatch races](tests/test_dispatch.py) cover the changes. |

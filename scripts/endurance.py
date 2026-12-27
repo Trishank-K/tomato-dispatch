@@ -16,7 +16,7 @@ import jwt
 from fastapi import Response
 
 from tomato import db, dispatch, orders
-from tomato.models import Change, Create, Menu, Payment, Point
+from tomato.models import Change, Create, LocationPing, Menu, Payment
 from tomato.security import actor, key
 
 
@@ -55,7 +55,8 @@ def workload(n, wave):
                 angle = i + offset / 500
                 orders.location(
                     rid,
-                    Point(
+                    LocationPing(
+                        seq=offset,
                         lat=12.97 + 0.01 * math.sin(angle),
                         lng=77.59 + 0.01 * math.cos(angle),
                     ),

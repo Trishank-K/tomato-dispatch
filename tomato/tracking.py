@@ -10,7 +10,7 @@ from . import live
 from .db import OFFLINE, transaction
 from .models import Route, StreamEvent
 from .orders import lookup
-from .routing import plan
+from .routing import latest_fix, plan
 from .security import User, authenticated, authorize, require, valid
 
 router = APIRouter()
@@ -29,7 +29,7 @@ def snapshot(db, o, now):
     }
     if not o["rider"] or o["status"] in END:
         return data
-    fix = db.execute("SELECT * FROM fixes WHERE rider=?", (o["rider"],)).fetchone()
+    fix = latest_fix(db, o["rider"])
     data["online"] = bool(fix and now - fix["seen"] < OFFLINE)
     if data["online"]:
         data["location"] = {
@@ -50,7 +50,7 @@ def route(id: str, user: User):
     """Ordered pickup and drop-off waypoints with cumulative travel estimates."""
     authorize(user, "rider", id)
     with authenticated(user) as db:
-        fix = db.execute("SELECT * FROM fixes WHERE rider=?", (id,)).fetchone()
+        fix = latest_fix(db, id)
         require(
             fix and time.time() - fix["seen"] < OFFLINE,
             409,

@@ -6,7 +6,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from .routing import distance
+from .routing import distance, estimate_speed
 
 _local = threading.local()
 _request_writers = threading.Lock()
@@ -43,20 +43,18 @@ def initialize():
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version > 2:
             raise RuntimeError("Database requires a newer server")
+        scripts = {0: ["schema.sql", "001.sql", "002.sql"], 1: ["002.sql"]}
+        # executescript commits an open transaction on some Python versions.
+        for name in [*scripts.get(version, []), "extensions.sql"]:
+            sql = ""
+            for line in Path(__file__).with_name(name).read_text().splitlines(True):
+                sql += line
+                if sqlite3.complete_statement(sql):
+                    db.execute(sql)
+                    sql = ""
+            if sql.strip():
+                raise RuntimeError(f"Incomplete statement in {name}")
         if version < 2:
-            # executescript commits an open transaction on some Python versions.
-            migrations = (
-                ["002.sql"] if version else ["schema.sql", "001.sql", "002.sql"]
-            )
-            for name in migrations:
-                sql = ""
-                for line in Path(__file__).with_name(name).read_text().splitlines(True):
-                    sql += line
-                    if sqlite3.complete_statement(sql):
-                        db.execute(sql)
-                        sql = ""
-                if sql.strip():
-                    raise RuntimeError(f"Incomplete migration in {name}")
             db.execute("PRAGMA user_version=2")
 
 
@@ -131,24 +129,40 @@ def available(db, rider, now):
         _local.wake = True
 
 
-def ping(db, rider, lat, lng):
+def ping(db, rider, lat, lng, seq=None):
     seen = time.time()
     previous = db.execute(
-        """SELECT f.seen,a.lat,a.lng FROM fixes f
+        """SELECT f.seen,a.lat anchor_lat,a.lng anchor_lng,f.lat,f.lng,m.seq,m.speed_kmh
+        FROM fixes f LEFT JOIN rider_motion m ON m.rider=f.rider
         LEFT JOIN availability a ON a.rider=f.rider WHERE f.rider=?""",
         (rider,),
     ).fetchone()
-    changed(rider)
+    if (
+        previous
+        and previous["seq"] is not None
+        and (seq is None or seq <= previous["seq"])
+    ):
+        return previous["seen"], previous["seq"]
+    speed = None
+    if previous and seen - previous["seen"] < OFFLINE:
+        speed = estimate_speed(previous, lat, lng, seen)
     db.execute(
         """INSERT INTO fixes(rider,lat,lng,seen) VALUES(?,?,?,?)
         ON CONFLICT(rider) DO UPDATE SET lat=excluded.lat,lng=excluded.lng,seen=excluded.seen""",
         (rider, lat, lng, seen),
     )
+    if seq is not None or (previous and speed != previous["speed_kmh"]):
+        db.execute(
+            """INSERT INTO rider_motion(rider,seq,speed_kmh) VALUES(?,?,?)
+            ON CONFLICT(rider) DO UPDATE SET seq=excluded.seq,speed_kmh=excluded.speed_kmh""",
+            (rider, seq, speed),
+        )
+    changed(rider)
     if (
         not previous
-        or previous[0] <= seen - OFFLINE
-        or previous[1] is None
-        or distance(lat, lng, previous[1], previous[2]) >= 0.1
+        or previous["seen"] <= seen - OFFLINE
+        or previous["anchor_lat"] is None
+        or distance(lat, lng, previous["anchor_lat"], previous["anchor_lng"]) >= 0.1
     ):
         available(db, rider, seen)
-    return seen
+    return seen, None

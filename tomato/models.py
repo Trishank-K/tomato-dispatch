@@ -20,6 +20,14 @@ class Point(Model):
 
 
 class LocationPing(Point):
+    seq: int | None = Field(
+        default=None,
+        strict=True,
+        ge=0,
+        le=2**63 - 1,
+        description="Optional increasing rider sequence. Once used, all later pings need a higher value.",
+        validation_alias=AliasChoices("seq", "sequence"),
+    )
     timestamp: float | None = Field(
         default=None,
         strict=True,
@@ -188,6 +196,10 @@ class LocationReceipt(BaseModel):
 
 class PaymentReceipt(BaseModel):
     received: bool
+
+
+class RefundResolution(Model):
+    reference: Id
 
 
 class Fix(Point):

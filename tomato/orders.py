@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header, Request, Response
 from fastapi.routing import APIRoute
 
+from . import dispatch
 from .db import OFFER_TTL, OFFLINE, available, changed, enqueue, ping, transaction, uid
 from .models import (
     Change,
@@ -22,7 +23,9 @@ from .models import (
     Point,
     TimedOffers,
 )
+from .routing import distance
 from .security import (
+    Problem,
     User,
     authenticated,
     authorize,
@@ -232,6 +235,8 @@ def transition(id: str, body: Change, user: User):
             )
             db.execute("DELETE FROM jobs WHERE order_id=?", (id,))
             db.execute("DELETE FROM dead_letters WHERE order_id=?", (id,))
+            if o["paid"] is not None:
+                request_refund(db, id, time.time())
             released = db.execute(
                 "UPDATE offers SET state='CLOSED' WHERE order_id=? AND state IN ('PENDING','ASSIGNED') RETURNING rider",
                 (id,),
@@ -268,6 +273,12 @@ def transition(id: str, body: Change, user: User):
         return view(lookup(db, id))
 
 
+def request_refund(db, oid, now):
+    db.execute(
+        "INSERT INTO refund_requests(order_id,requested_at) VALUES(?,?)", (oid, now)
+    )
+
+
 def record_payment(event, stamp):
     with transaction() as db:
         now = time.time()
@@ -287,7 +298,11 @@ def record_payment(event, stamp):
         )
         o = lookup(db, event.data.order_id)
         require(
-            o["status"] == "PLACED" and not o["paid"],
+            o["status"] in ("PLACED", "CANCELLED")
+            and o["paid"] is None
+            and not db.execute(
+                "SELECT 1 FROM payments WHERE order_id=?", (o["id"],)
+            ).fetchone(),
             409,
             "NOT_PAYABLE",
             "Order is no longer payable",
@@ -299,9 +314,14 @@ def record_payment(event, stamp):
             "Amount differs from order total",
         )
         db.execute("INSERT INTO payments VALUES(?,?,?)", (event.id, o["id"], now))
-        db.execute("UPDATE orders SET paid=? WHERE id=?", (now, o["id"]))
-        changed(o["id"])
-        return {"received": True}
+        if o["status"] == "PLACED":
+            db.execute("UPDATE orders SET paid=? WHERE id=?", (now, o["id"]))
+            changed(o["id"])
+            return {"received": True}
+        # The provider captured funds after cancellation. Record the receipt
+        # and refund together, without applying payment to a terminal order.
+        request_refund(db, o["id"], now)
+    raise Problem(409, "NOT_PAYABLE", "Order cancelled. Refund requested")
 
 
 class SignedWebhook(APIRoute):
@@ -355,7 +375,12 @@ def location(id: str, body: LocationPing, user: User):
     authorize(user, "rider", id)
     limits.check("location", id, 20, 3)
     with authenticated(user, write=True) as db:
-        return {"seen_at": ping(db, id, body.lat, body.lng)}
+        seen, stale = ping(db, id, body.lat, body.lng, body.seq)
+        if stale is not None:
+            raise Problem(
+                409, "STALE_LOCATION", f"Send a sequence greater than {stale}"
+            )
+        return {"seen_at": seen}
 
 
 @router.get("/riders/{id}/offers", tags=["Riders"], response_model=Offers | TimedOffers)
@@ -377,41 +402,89 @@ def offers(id: str, user: User, timing: bool = False):
         }
 
 
+def pending_offer(db, rider, offer_id, now):
+    offer = db.execute(
+        """SELECT f.*,t.radius_km FROM offers f LEFT JOIN offer_terms t ON t.offer_id=f.id
+        WHERE f.id=? AND f.rider=?""",
+        (offer_id, rider),
+    ).fetchone()
+    require(offer, 404, "NOT_FOUND", "Offer not found")
+    require(
+        offer["state"] == "PENDING" and offer["expires"] > now,
+        409,
+        "OFFER_CLOSED",
+        "Offer expired or closed",
+    )
+    return offer
+
+
+def release_offer(db, offer, now, reason):
+    db.execute("UPDATE offers SET state='CLOSED' WHERE id=?", (offer["id"],))
+    db.execute(
+        "UPDATE offer_terms SET closed_reason=? WHERE offer_id=?", (reason, offer["id"])
+    )
+    db.execute("DELETE FROM jobs WHERE order_id=?", (offer["order_id"],))
+    enqueue(db, offer["order_id"], now)
+    available(db, offer["rider"], now)
+
+
+@router.post("/riders/{id}/offers/{offerId}/reject", tags=["Riders"])
+def reject(id: str, offerId: str, user: User):
+    """Release a pending offer and immediately wake dispatch."""
+    authorize(user, "rider", id)
+    with authenticated(user, write=True) as db:
+        now = time.time()
+        offer = pending_offer(db, id, offerId, now)
+        release_offer(db, offer, now, "REJECTED")
+        return {"rejected": offerId, "order_id": offer["order_id"]}
+
+
+def claim_conflict(db, offer, now):
+    rider = offer["rider"]
+    fix = db.execute("SELECT * FROM fixes WHERE rider=?", (rider,)).fetchone()
+    if not fix or fix["seen"] <= now - OFFLINE:
+        return Problem(409, "OFFLINE", "Send a fresh location")
+    job = db.execute(
+        """SELECT a.lat,a.lng,o.lat dest_lat,o.lng dest_lng
+        FROM orders o JOIN actors a ON a.id=o.restaurant WHERE o.id=?""",
+        (offer["order_id"],),
+    ).fetchone()
+    radius = offer["radius_km"] or dispatch.BASE_KM
+    if distance(fix["lat"], fix["lng"], job["lat"], job["lng"]) > radius:
+        return Problem(409, "OUT_OF_RANGE", "Rider left the pickup radius")
+    others = [row for row in dispatch.load(db, rider) if row["id"] != offer["order_id"]]
+    if not dispatch.compatible(others, job, fix):
+        return Problem(409, "ROUTE_CHANGED", "Batch would exceed the detour limit")
+    return None
+
+
 @router.post(
     "/riders/{id}/offers/{offerId}/accept", tags=["Riders"], response_model=OrderView
 )
 def accept(id: str, offerId: str, user: User):
-    """Claim the reserved slot before the 30s deadline. An expired claim returns 409."""
+    """Recheck freshness, pickup radius and route under the reservation lock."""
     authorize(user, "rider", id)
     with authenticated(user, write=True) as db:
         now = time.time()
-        offer = db.execute(
-            "SELECT * FROM offers WHERE id=? AND rider=?", (offerId, id)
-        ).fetchone()
-        require(offer, 404, "NOT_FOUND", "Offer not found")
-        require(
-            offer["state"] == "PENDING" and offer["expires"] > now,
-            409,
-            "OFFER_CLOSED",
-            "Offer expired or closed",
-        )
-        require(
-            db.execute(
-                "SELECT 1 FROM fixes WHERE rider=? AND seen>?", (id, now - OFFLINE)
-            ).fetchone(),
-            409,
-            "OFFLINE",
-            "Send a fresh location",
-        )
-        oid = offer["order_id"]
-        db.execute("UPDATE offers SET state='ASSIGNED' WHERE id=?", (offerId,))
-        updated = db.execute(
-            "UPDATE orders SET rider=?,assigned=? WHERE id=? AND rider IS NULL AND status='READY'",
-            (id, now, oid),
-        )
-        require(
-            updated.rowcount == 1, 409, "OFFER_CLOSED", "Order is no longer available"
-        )
-        db.execute("DELETE FROM jobs WHERE order_id=?", (oid,))
-        changed(oid, id)
-        return view(lookup(db, oid))
+        offer = pending_offer(db, id, offerId, now)
+        conflict = claim_conflict(db, offer, now)
+        if conflict:
+            release_offer(db, offer, now, conflict.code)
+        else:
+            return assign(db, offer, now)
+    # The 409 must not roll back the release or the dispatch wakeup.
+    raise conflict
+
+
+def assign(db, offer, now):
+    id, offerId = offer["rider"], offer["id"]
+    oid = offer["order_id"]
+    db.execute("UPDATE offers SET state='ASSIGNED' WHERE id=?", (offerId,))
+    updated = db.execute(
+        "UPDATE orders SET rider=?,assigned=? WHERE id=? AND rider IS NULL AND status='READY'",
+        (id, now, oid),
+    )
+    require(updated.rowcount == 1, 409, "OFFER_CLOSED", "Order is no longer available")
+    db.execute("DELETE FROM jobs WHERE order_id=?", (oid,))
+    changed(oid, id)
+    return view(lookup(db, oid))

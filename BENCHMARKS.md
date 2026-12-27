@@ -6,6 +6,17 @@
 
 The target was 300 orders with 100 moving riders in two minutes. The last delivery finished at **103.09 seconds**. By **105.15 seconds**, every customer had read back a delivered order with the rider who won the claim. Across nine delivery runs, the simulator observed **zero double assignments and zero capacity violations** in 7,950 deliveries.
 
+## Local verification after claim revalidation
+
+On 27 December 2026 the updated simulator ran on Windows with isolated HTTP servers. It records an invalidated batch only when one simultaneous request reports `ROUTE_CHANGED` and the other reports `OFFER_CLOSED`. Each order still needs one successful claim, a rejected duplicate and a matching customer readback. These are new local measurements. The production results below remain attributed to `8f879d6`.
+
+| Local workload | Delivered | Route changes | Duplicate claims rejected | Offer p95 | Claim p95 | Verified |
+|---|---:|---:|---:|---:|---:|---:|
+| 300 orders over 100 s, 100 riders | 300 | 14 | 300 | 19 ms | 1.552 s | 103.709 s |
+| 300-order burst, 100 riders with mixed capacities, 10 ignoring offers | 300 | 12 | 300 | 62 ms | 3.404 s | 46.009 s |
+
+Both runs observed a peak load of two and checked each rider against their own capacity. The [verification commands](README.md#verification-and-measurements) reproduce the workloads. A separate 500-stream run measured 455 ms p95 from GPS receipt to event. A 500-order service-layer run found no invalid assignment histories, outstanding jobs, live reservations or foreign key errors.
+
 ## Production dispatch
 
 Times start at actor setup. **Last delivery** ends when the client receives the final delivery confirmation. **Verified** includes waiting for rider loops to stop and reading back every order. The simulator used synthetic payments and a one-second transit hold per batch.

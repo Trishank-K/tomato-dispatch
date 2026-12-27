@@ -70,6 +70,7 @@ async def simulate(api, n, nr, duration, capacity, hold, ignore, mixed, speed):
         riders.extend(cohort["riders"])
     assert len(riders) == nr
     ignored = set()
+    rerouted = set()
     first_offers = {}
     positions = {}
     claimed = {}
@@ -162,6 +163,16 @@ async def simulate(api, n, nr, duration, capacity, hold, ignore, mixed, speed):
                 url = path + "/" + offer["offer_id"] + "/accept"
                 # Compete two network requests for each reservation.
                 replies = await asyncio.gather(claim(url, r), claim(url, r))
+                if all(code == 409 for code, _ in replies):
+                    # A pickup or movement since reservation can invalidate the
+                    # batch. One request must release it and the other see it closed.
+                    assert {body["error"]["code"] for _, body in replies} == {
+                        "ROUTE_CHANGED",
+                        "OFFER_CLOSED",
+                    }, replies
+                    assert offer["offer_id"] not in rerouted
+                    rerouted.add(offer["offer_id"])
+                    continue
                 assert sorted(code for code, _ in replies) == [200, 409], replies
                 winner = next(body for code, body in replies if code == 200)
                 assert winner["id"] == oid and winner["rider_id"] == rid
@@ -231,6 +242,7 @@ async def simulate(api, n, nr, duration, capacity, hold, ignore, mixed, speed):
                 "delivered": len(delivered),
                 "location_writes": pings,
                 "ignored_offers": len(ignored),
+                "route_changes": len(rerouted),
                 "mixed_capacity": mixed,
                 "speed_kmh": speed,
                 "ready_to_offer_max_s": round(max(offer_latencies), 3),

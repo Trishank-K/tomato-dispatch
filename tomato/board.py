@@ -5,7 +5,7 @@ import time
 from fastapi import APIRouter, Response
 
 from .db import OFFLINE
-from .routing import optimize, plan
+from .routing import latest_fix, optimize, plan
 from .security import User, authenticated, authorize
 
 router = APIRouter(tags=["Operations"])
@@ -33,10 +33,11 @@ def project(db, search="", focus=""):
     matches = 0
     for row in db.execute(
         """WITH online AS (
-            SELECT f.rider id, f.lat, f.lng, f.seen, a.capacity,
+            SELECT f.rider id, f.lat, f.lng, f.seen, a.capacity,m.speed_kmh,
             (SELECT count(*) FROM offers WHERE rider=f.rider AND state='ASSIGNED') carrying,
             (SELECT count(*) FROM offers WHERE rider=f.rider AND state='PENDING' AND expires>?) reserved
             FROM fixes f JOIN actors a ON a.id=f.rider
+            LEFT JOIN rider_motion m ON m.rider=f.rider
             WHERE f.seen>? AND a.disabled=0
         )
         SELECT *, count(*) OVER () online, sum(capacity) OVER () slots,
@@ -78,11 +79,8 @@ def project(db, search="", focus=""):
     ):
         eta = online = detour = None
         if row["rider"]:
-            fix = db.execute(
-                "SELECT * FROM fixes WHERE rider=? AND seen>?",
-                (row["rider"], now - OFFLINE),
-            ).fetchone()
-            online = bool(fix)
+            fix = latest_fix(db, row["rider"])
+            online = bool(fix and fix["seen"] > now - OFFLINE)
             if online:
                 rid = row["rider"]
                 if rid not in routes:
@@ -97,7 +95,8 @@ def project(db, search="", focus=""):
                     for s in routes[rid]
                     if s["order_id"] == row["id"]
                 ]
-                detour = max(0, eta - optimize(standalone, fix)[-1]["eta_seconds"])
+                direct = optimize(standalone, fix, fix["speed_kmh"])
+                detour = max(0, eta - direct[-1]["eta_seconds"])
         orders.append(
             {
                 "id": row["id"],

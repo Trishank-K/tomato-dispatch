@@ -2,6 +2,8 @@ import itertools
 import math
 from functools import lru_cache
 
+DEFAULT_KMH = 22
+
 
 def distance(a, b, x, y):
     dlat, dlng = math.radians(x - a), math.radians(y - b)
@@ -12,6 +14,27 @@ def distance(a, b, x, y):
         * math.sin(dlng / 2) ** 2
     )
     return 12742 * math.asin(min(1, math.sqrt(h)))
+
+
+def estimate_speed(previous, lat, lng, seen):
+    """Smooth plausible motion only. Device clocks never affect travel estimates."""
+    elapsed = seen - previous["seen"]
+    prior = previous["speed_kmh"]
+    if elapsed < 2:
+        return prior
+    km = distance(previous["lat"], previous["lng"], lat, lng)
+    sample = km * 3600 / elapsed
+    if km < 0.008 or sample > 80:
+        return prior
+    return 0.7 * (prior or DEFAULT_KMH) + 0.3 * min(45, max(6, sample))
+
+
+def latest_fix(db, rider):
+    return db.execute(
+        """SELECT f.*,m.speed_kmh FROM fixes f
+        LEFT JOIN rider_motion m ON m.rider=f.rider WHERE f.rider=?""",
+        (rider,),
+    ).fetchone()
 
 
 def plan(db, rider, fix):
@@ -27,17 +50,20 @@ def plan(db, rider, fix):
             stops.append((o["id"], "pickup", o["x"], o["y"]))
         stops.append((o["id"], "dropoff", o["lat"], o["lng"]))
 
-    return optimize(stops, fix)
+    return optimize(stops, fix, fix["speed_kmh"])
 
 
-def optimize(stops, fix):
+def optimize(stops, fix, speed_kmh=None):
+    # Admission uses a fixed reference speed. Live routes include the GPS estimate.
+    speed = speed_kmh or DEFAULT_KMH
+
     def priced(sequence):
         lat, lng = fix["lat"], fix["lng"]
         seconds = 0
         result = []
         for oid, action, x, y in sequence:
-            # 22 km/h, 25% road detour, 45s service time per stop
-            seconds += distance(lat, lng, x, y) * 1.25 * 3600 / 22 + 45
+            # 25% road detour, 45s service time per stop
+            seconds += distance(lat, lng, x, y) * 1.25 * 3600 / speed + 45
             result.append(
                 {
                     "order_id": oid,
