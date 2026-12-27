@@ -29,7 +29,9 @@ def signed(body, secret=TEST_SECRET, stamp=None):
     return {"X-Signature": f"t={stamp},v1={digest}", "Content-Type": "application/json"}
 
 
-async def simulate(api, n, nr, duration, capacity, hold, ignore, mixed, speed):
+async def simulate(
+    api, n, nr, duration, capacity, hold, ignore, mixed, speed, inbox=None
+):
     start = time.monotonic()
 
     def elapsed():
@@ -42,8 +44,8 @@ async def simulate(api, n, nr, duration, capacity, hold, ignore, mixed, speed):
             result.raise_for_status()
             return await result.json()
 
-    async def get(path, who):
-        async with api.get(path, headers=auth(who)) as result:
+    async def get(path, who, client=api):
+        async with client.get(path, headers=auth(who)) as result:
             result.raise_for_status()
             return await result.json()
 
@@ -80,6 +82,7 @@ async def simulate(api, n, nr, duration, capacity, hold, ignore, mixed, speed):
     offer_latencies = []
     latencies = []
     peak = pings = 0
+    reads = empty = 0
     concurrency = asyncio.Semaphore(16)
 
     async def status(oid, who, value):
@@ -144,13 +147,20 @@ async def simulate(api, n, nr, duration, capacity, hold, ignore, mixed, speed):
                 next_ping += 5
 
     async def ride(i, r):
-        nonlocal peak
+        nonlocal peak, reads, empty
         rid = r["id"]
         path = "/api/riders/" + rid + "/offers"
         await asyncio.sleep(i / nr)
         last_move = elapsed()
         while len(delivered) < n:
-            offers = (await get(path + "?timing=true", r))["offers"]
+            # Never park a rider following an active route.
+            waiting = inbox is not None and not active[rid] and i >= ignore
+            query = "?timing=true&wait=10" if waiting else "?timing=true"
+            reads += 1
+            offers = (await get(path + query, r, inbox if waiting else api))["offers"]
+            empty += int(not offers)
+            if waiting and speed:
+                last_move = elapsed()  # Time waiting for a job is not travel time.
             assert len(offers) + len(active[rid]) <= r["capacity"], (
                 "reservation overflow"
             )
@@ -217,15 +227,22 @@ async def simulate(api, n, nr, duration, capacity, hold, ignore, mixed, speed):
                     delivered.add(oid)
                     if len(delivered) == n:
                         done.set()
-            await asyncio.sleep(0.4)
+            if not waiting:
+                await asyncio.sleep(0.4)
 
     await asyncio.gather(*(move(i, r) for i, r in enumerate(riders)))
     async with asyncio.TaskGroup() as group:
+        riders_running = []
         for i, r in enumerate(riders):
-            group.create_task(ride(i, r))
+            riders_running.append(group.create_task(ride(i, r)))
             group.create_task(heartbeat(i, r))
         for i in range(n):
             group.create_task(checkout(i))
+        if inbox is not None:
+            await done.wait()
+            # All deliveries are complete. Do not charge idle wait time to verification.
+            for task in riders_running:
+                task.cancel()
 
     async def verify(oid, buyer):
         async with concurrency:
@@ -241,6 +258,9 @@ async def simulate(api, n, nr, duration, capacity, hold, ignore, mixed, speed):
                 "riders": len(riders),
                 "delivered": len(delivered),
                 "location_writes": pings,
+                "long_poll": inbox is not None,
+                "offer_reads": reads,
+                "empty_offer_reads": empty,
                 "ignored_offers": len(ignored),
                 "route_changes": len(rerouted),
                 "mixed_capacity": mixed,
@@ -262,11 +282,19 @@ async def simulate(api, n, nr, duration, capacity, hold, ignore, mixed, speed):
 
 
 async def run(url, args):
-    async with aiohttp.ClientSession(
-        base_url=url,
-        timeout=aiohttp.ClientTimeout(total=20),
-        connector=aiohttp.TCPConnector(limit=24),
-    ) as api:
+    def session(limit):
+        return aiohttp.ClientSession(
+            base_url=url,
+            timeout=aiohttp.ClientTimeout(total=20),
+            connector=aiohttp.TCPConnector(limit=limit),
+        )
+
+    # An idle HTTP/1.1 wait consumes a socket. Keep the original 24 connections
+    # available for GPS, order transitions and competing claims.
+    async with (
+        session(24) as api,
+        session(args.riders) if args.long_poll else nullcontext() as inbox,
+    ):
         await asyncio.wait_for(
             simulate(
                 api,
@@ -278,6 +306,7 @@ async def run(url, args):
                 args.ignore_riders,
                 args.mixed_capacity,
                 args.speed_kmh,
+                inbox,
             ),
             timeout=args.timeout,
         )
@@ -292,6 +321,11 @@ if __name__ == "__main__":
     )
     parser.add_argument("--orders", type=int, default=200)
     parser.add_argument("--riders", type=int, default=100)
+    parser.add_argument(
+        "--long-poll",
+        action="store_true",
+        help="Use wait=10 for idle riders with a separate pool of offer connections",
+    )
     parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument("--capacity", type=int, choices=range(1, 11), default=2)
     parser.add_argument(

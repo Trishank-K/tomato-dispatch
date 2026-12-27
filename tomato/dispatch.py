@@ -6,6 +6,7 @@ import sqlite3
 import time
 from functools import lru_cache
 
+from . import live
 from .db import (
     OFFER_TTL,
     OFFLINE,
@@ -295,6 +296,10 @@ def step():
             raise
         log.exception("Dispatch failed for %s", job["order_id"])
         failed(job, exc)
+        return True
+    if choice:
+        # Never expose a reservation until its transaction has committed.
+        live.notify_offer(rider)
     return True
 
 

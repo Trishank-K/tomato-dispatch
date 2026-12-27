@@ -17,6 +17,19 @@ On 27 December 2026 the updated simulator ran on Windows with isolated HTTP serv
 
 Both runs observed a peak load of two and checked each rider against their own capacity. The [verification commands](README.md#verification-and-measurements) reproduce the workloads. A separate 500-stream run measured 455 ms p95 from GPS receipt to event. A 500-order service-layer run found no invalid assignment histories, outstanding jobs, live reservations or foreign key errors.
 
+## Local rider polling comparison
+
+On 27 December 2026, each run below used a fresh local HTTP server on Windows and a 100-second arrival window. The same simulator ran with and without `--long-poll`. Both modes used a pool of 24 connections for ordinary traffic. Long polling gave idle riders a separate pool with one connection per rider and removed the 400 ms pause between idle reads. These measurements compare the complete client strategies. They do not isolate the server notification cost.
+
+| Orders / riders | Mode | Offer requests started | Empty responses | Offer p95 | Claim p95 |
+|---|---|---:|---:|---:|---:|
+| 300 / 100 | Immediate | 21,818 | 21,531 | 21 ms | 1.481 s |
+| 300 / 100 | Wait up to 10 s | 1,263 | 864 | 12 ms | 0.911 s |
+| 900 / 300 | Immediate | 29,323 | 28,655 | 76 ms | 5.167 s |
+| 900 / 300 | Wait up to 10 s | 3,887 | 2,689 | 78 ms | 2.042 s |
+
+Each run verified all deliveries and rejected one duplicate claim per order. Started requests include idle waits cancelled after the last delivery. To repeat the comparison, run the 300- and 900-order commands under [Verify the results](#verify-the-results) again with `--long-poll`. Clients that omit `wait` retain the original immediate response.
+
 ## Production dispatch
 
 Times start at actor setup. **Last delivery** ends when the client receives the final delivery confirmation. **Verified** includes waiting for rider loops to stop and reading back every order. The simulator used synthetic payments and a one-second transit hold per batch.

@@ -45,6 +45,7 @@ Amounts are positive integer minor units. Production orders use prices published
 
 All paths below use the same `/api` prefix and bearer tokens.
 
+* `GET /riders/{id}/offers` still returns immediately. An idle rider can use `GET /riders/{id}/offers?wait=10` to wait up to ten seconds for an offer. The response shape is unchanged. Reconnect on an empty list, and keep sending GPS every five seconds. Set the client timeout above the wait. The 30-second acceptance window starts when dispatch reserves the offer.
 * Send an optional `seq` with GPS updates, for example `{"lat":12.97,"lng":77.59,"seq":42}`. Persist the counter across restarts. Once enabled for a rider, missing or non-increasing sequences return `409 STALE_LOCATION` without refreshing the 60-second heartbeat. The server reports the last accepted sequence in the error message.
 * A rider can call `POST /riders/{id}/offers/{offerId}/reject` before expiry to release the slot immediately. Acceptance rechecks the original pickup radius, current route and GPS freshness. An invalidated offer returns 409 and wakes the worker. Poll again for a new offer ID.
 * Live ETAs use recent GPS speed when available. [Routing and filtering](ARCHITECTURE.md#matching-and-recovery) describe the fallback, limits and detour policy.
@@ -71,11 +72,14 @@ Run these checks locally. The HTTP scripts start temporary servers with fresh da
 uv run python -m pytest -q
 uv run python -m scripts.rehearse
 uv run python -m scripts.simulate --orders 300 --riders 100 --duration 100
+uv run python -m scripts.simulate --orders 300 --riders 100 --duration 100 --long-poll
 uv run python -m scripts.simulate --orders 300 --mixed-capacity --ignore-riders 10 --timeout 150
 uv run python -m scripts.fanout
 ```
 
 The simulator defaults to 200 orders and 100 moving riders. It signs mock payments, polls offers, races accepts and reads back each customer’s final order.
+
+The optional `--long-poll` mode uses a separate HTTP connection pool for idle riders. Budget up to one additional connection per rider so waiting requests cannot block GPS or claims. The simulator reports offer requests started, empty responses and READY-to-claim p95 in both modes.
 
 ### Production results · 27 December 2026
 
@@ -104,3 +108,4 @@ The server checks ownership, binds `get_order` to the requested order and valida
 | 27 Dec 2026 | Codex profiled writer contention, revised dispatch scheduling, tested commit and rollback notifications, and benchmarked the change. |
 | 27 Dec 2026 | Codex ran the extended local and production tests, checked delivery and conflict counts, and prepared the benchmark report and sanitized measurements. |
 | 27 Dec 2026 | Codex implemented claim revalidation, offer rejection, GPS ordering, adaptive ETAs, refund reconciliation and Prometheus gauges. [Motion and payment tests](tests/test_motion_and_refunds.py) and [dispatch races](tests/test_dispatch.py) cover the changes. |
+| 27 Dec 2026 | Codex added optional long polling for rider offers, [tested wakeups and token checks](tests/test_offer_wait.py), and compared the two polling modes with the HTTP simulator. |

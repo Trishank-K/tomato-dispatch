@@ -18,7 +18,7 @@ jobs:
       - run: uv run python -m scripts.rehearse
       - run: uv run python -m scripts.endurance --orders 500
       - run: uv run python -m scripts.simulate --orders 300
-      - run: uv run python -m scripts.simulate --orders 60 --riders 10 --capacity 1 --hold 3
+      - run: uv run python -m scripts.simulate --orders 60 --riders 10 --capacity 1 --hold 3 --long-poll
       - run: uv run python -m scripts.fanout
       - run: uv run python -m scripts.simulate --orders 300 --ignore-riders 10 --mixed-capacity --timeout 150
       - run: uv run --with playwright==1.66.1 python -m playwright install --with-deps chromium --only-shell

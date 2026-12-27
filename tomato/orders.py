@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import json
@@ -5,10 +6,11 @@ import re
 import time
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Request, Response
+from fastapi import APIRouter, Header, Query, Request, Response
 from fastapi.routing import APIRoute
+from starlette.concurrency import run_in_threadpool
 
-from . import dispatch
+from . import dispatch, live
 from .db import OFFER_TTL, OFFLINE, available, changed, enqueue, ping, transaction, uid
 from .models import (
     Change,
@@ -384,8 +386,36 @@ def location(id: str, body: LocationPing, user: User):
 
 
 @router.get("/riders/{id}/offers", tags=["Riders"], response_model=Offers | TimedOffers)
+async def rider_offers(
+    id: str,
+    user: User,
+    request: Request,
+    timing: bool = False,
+    wait: Annotated[
+        int, Query(ge=0, le=10, description="Seconds to wait for a pending offer")
+    ] = 0,
+):
+    """Return immediately by default. Idle riders can wait up to ten seconds."""
+    authorize(user, "rider", id)
+    if not wait:
+        return await run_in_threadpool(offers, id, user, timing)
+    deadline = time.monotonic() + wait
+    with live.watch_offers(id) as event:
+        while True:
+            event.clear()
+            result = await run_in_threadpool(offers, id, user, timing)
+            remaining = deadline - time.monotonic()
+            if result["offers"] or remaining <= 0 or await request.is_disconnected():
+                return result
+            # Re-read for external workers and token revocation. No DB transaction
+            # or worker thread is held while the rider waits.
+            try:
+                await asyncio.wait_for(event.wait(), min(2, remaining))
+            except TimeoutError:
+                pass
+
+
 def offers(id: str, user: User, timing: bool = False):
-    """Exact evaluator shape by default. Opt into timestamps with timing=true."""
     authorize(user, "rider", id)
     with authenticated(user) as db:
         return {

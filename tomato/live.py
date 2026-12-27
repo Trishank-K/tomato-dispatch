@@ -4,6 +4,7 @@ import asyncio
 import threading
 import time
 from collections import Counter
+from contextlib import contextmanager
 
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
@@ -16,6 +17,42 @@ _counts = Counter()
 MAX_USER = 8
 MAX_ORDER = 16
 MAX_STREAMS = 1000
+_inboxes = {}
+MAX_WAITING_RIDERS = 1000
+
+
+@contextmanager
+def watch_offers(rider):
+    """Register before the inbox read so a concurrent commit cannot be missed."""
+    event = asyncio.Event()
+    listener = (asyncio.get_running_loop(), event)
+    with _lock:
+        require(
+            len(_inboxes) < MAX_WAITING_RIDERS or rider in _inboxes,
+            429,
+            "WAIT_LIMIT",
+            "Too many waiting riders",
+        )
+        listeners = _inboxes.setdefault(rider, set())
+        require(len(listeners) < 2, 429, "WAIT_LIMIT", "Close a pending offer request")
+        listeners.add(listener)
+    try:
+        yield event
+    finally:
+        with _lock:
+            listeners.remove(listener)
+            if not listeners:
+                del _inboxes[rider]
+
+
+def notify_offer(rider):
+    with _lock:
+        listeners = tuple(_inboxes.get(rider, ()))
+    for loop, event in listeners:
+        try:
+            loop.call_soon_threadsafe(event.set)
+        except RuntimeError:
+            pass  # API shutting down. The committed offer is still in SQLite.
 
 
 class Channel:
