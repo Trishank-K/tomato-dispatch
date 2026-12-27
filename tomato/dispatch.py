@@ -13,6 +13,8 @@ from .db import (
     available,
     changed,
     connection,
+    dispatch_ready,
+    enqueue,
     transaction,
     uid,
 )
@@ -176,7 +178,7 @@ def recover():
                     "UPDATE orders SET rider=NULL,assigned=NULL,recovered_at=? WHERE id=?",
                     (now, o["id"]),
                 )
-                db.execute("INSERT INTO jobs(order_id,due) VALUES(?,?)", (o["id"], now))
+                enqueue(db, o["id"], now)
                 changed(o["id"], o["rider"])
 
 
@@ -226,7 +228,7 @@ def step():
             started = time.time()
             choice = nearest(db, job, now)
         oid = job["order_id"]
-        with transaction() as db:
+        with transaction(reservation=True) as db:
             now = time.time()
             if not db.execute(
                 "SELECT 1 FROM jobs WHERE order_id=? AND due=?", (oid, job["due"])
@@ -297,8 +299,11 @@ def work(stop):
             if time.monotonic() >= next_check:
                 recover()
                 next_check = time.monotonic() + 1
+            # Clear before checking the queue so a commit during step cannot
+            # be lost. The timeout covers deadlines and other processes.
+            dispatch_ready.clear()
             if not step():
-                stop.wait(0.05)
+                dispatch_ready.wait(0.05)
         except Exception:
             log.exception("Dispatch store unavailable")
             stop.wait(0.5)

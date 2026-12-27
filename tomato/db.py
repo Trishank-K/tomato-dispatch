@@ -9,7 +9,9 @@ from pathlib import Path
 from .routing import distance
 
 _local = threading.local()
+_request_writers = threading.Lock()
 _writer = threading.Lock()
+dispatch_ready = threading.Event()
 SURGE_KM = 10
 OFFLINE = 60
 OFFER_TTL = 30
@@ -65,20 +67,26 @@ def close_connection():
 
 
 @contextmanager
-def transaction(write=True):
+def transaction(write=True, *, reservation=False):
     # Acquire write ownership BEFORE reading the conditions for a transition.
     db = connection()
-    # Queue local writers without SQLite's busy-handler backoff. The database
-    # transaction remains the authority across independent worker processes.
-    with _writer if write else nullcontext():
+    # Only one request at a time contends with dispatch for the local writer.
+    # BEGIN IMMEDIATE remains the authority across independent processes.
+    with (
+        _request_writers if write and not reservation else nullcontext(),
+        _writer if write else nullcontext(),
+    ):
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         _local.changes = set()
+        _local.wake = False
         try:
             yield db
             db.commit()
         except BaseException:
             db.rollback()
             raise
+    if _local.wake:
+        dispatch_ready.set()
     if _local.changes:
         from .live import publish
 
@@ -88,6 +96,11 @@ def transaction(write=True):
 def changed(*ids):
     """Notify subscribers only after a successful commit."""
     _local.changes.update(i for i in ids if i)
+
+
+def enqueue(db, order_id, now):
+    db.execute("INSERT INTO jobs(order_id,due) VALUES(?,?)", (order_id, now))
+    _local.wake = True
 
 
 def available(db, rider, now):
@@ -106,7 +119,7 @@ def available(db, rider, now):
         (rider, *fix),
     )
     # Only sleeping jobs can be accelerated. Never postpone an already-due job.
-    db.execute(
+    advanced = db.execute(
         """UPDATE jobs SET waiting=0,due=?,misses=0
        WHERE waiting=1 AND due>? AND EXISTS (
          SELECT 1 FROM orders o JOIN actors a ON a.id=o.restaurant
@@ -114,6 +127,8 @@ def available(db, rider, now):
          AND local_km(a.lat,a.lng,?,?)<=?)""",
         (now, now, fix[0] - 0.1, fix[0] + 0.1, *fix, SURGE_KM),
     )
+    if advanced.rowcount:
+        _local.wake = True
 
 
 def ping(db, rider, lat, lng):

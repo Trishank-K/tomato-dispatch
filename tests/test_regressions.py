@@ -1,5 +1,6 @@
 """Scheduling, operator and recovery regressions from the final review."""
 
+import threading
 import time
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from scripts.simulate import auth
 from tests.helpers import World
 from tests.test_dispatch import admin
+from tomato import db as store
 from tomato import dispatch, live
 from tomato.db import connection, transaction
 
@@ -16,6 +18,28 @@ def tick(monkeypatch):
     step = dispatch.step
     monkeypatch.setattr(dispatch, "step", lambda: False)
     return step
+
+
+def test_dispatch_wakeup_follows_commit(api, tick, monkeypatch):
+    # Observe the producer without racing the background consumer.
+    wake = threading.Event()
+    monkeypatch.setattr(store, "dispatch_ready", wake)
+    w = World(api, 0)
+    oid = w.ready()
+    assert wake.is_set()
+    wake.clear()
+    assert tick()  # No riders. The job is now sleeping.
+    with pytest.raises(RuntimeError), transaction() as db:
+        db.execute("DELETE FROM jobs WHERE order_id=?", (oid,))
+        store.enqueue(db, oid, time.time())
+        assert not wake.is_set()
+        raise RuntimeError("abort")
+    assert not wake.is_set()
+    with transaction() as db:
+        db.execute("UPDATE jobs SET due=due+30")
+    rider = World(api, 1).riders[0]
+    assert wake.is_set()
+    assert tick() and w.offers(rider)[0]["order_id"] == oid
 
 
 def test_release_during_matching(api, tick, monkeypatch):

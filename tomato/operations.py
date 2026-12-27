@@ -3,7 +3,7 @@ import time
 from fastapi import APIRouter
 
 from . import live
-from .db import OFFLINE
+from .db import OFFLINE, enqueue
 from .security import User, authenticated, authorize, require, rotate
 
 router = APIRouter(tags=["Operations"])
@@ -108,7 +108,7 @@ def retry(id: str, user: User):
             "NOT_QUARANTINED",
             "No recoverable job",
         )
-        db.execute("INSERT INTO jobs(order_id,due) VALUES(?,?)", (id, time.time()))
+        enqueue(db, id, time.time())
         return {"queued": id}
 
 

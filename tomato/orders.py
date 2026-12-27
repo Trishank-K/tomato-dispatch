@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header, Request, Response
 from fastapi.routing import APIRoute
 
-from .db import OFFER_TTL, OFFLINE, available, changed, ping, transaction, uid
+from .db import OFFER_TTL, OFFLINE, available, changed, enqueue, ping, transaction, uid
 from .models import (
     Change,
     Create,
@@ -251,9 +251,7 @@ def transition(id: str, body: Change, user: User):
             else:
                 authorize(user, "rider", o["rider"])
             if target == "READY":
-                db.execute(
-                    "INSERT INTO jobs(order_id,due) VALUES(?,?)", (id, time.time())
-                )
+                enqueue(db, id, time.time())
             if target == "DELIVERED":
                 db.execute(
                     "UPDATE offers SET state='CLOSED' WHERE order_id=? AND state='ASSIGNED'",

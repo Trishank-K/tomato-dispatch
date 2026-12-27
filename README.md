@@ -63,7 +63,11 @@ uv run python -m scripts.simulate --orders 300 --mixed-capacity --ignore-riders 
 uv run python -m scripts.fanout
 ```
 
-The simulator defaults to 200 orders and 100 moving riders. It signs mock payments, polls offers, races accepts and reads back each customer’s final order. The results below are historical measurements from 26 December 2026. Travel was accelerated. The live tests preceded the public demo rollout.
+The simulator defaults to 200 orders and 100 moving riders. It signs mock payments, polls offers, races accepts and reads back each customer’s final order.
+
+On 27 December, three runs per build in fresh two-CPU Linux containers compared the dispatch scheduling change with `c3d47fe`. Each run used `scripts.simulate --orders 300 --riders 100 --mixed-capacity` against the container. Median run p95 from READY to first offer fell from 4.436 s to 32 ms. Median run p95 to claim fell from 5.164 s to 1.359 s. Total elapsed time was similar (11.271 s versus 11.351 s). All 1,800 orders were delivered with no duplicate assignments or capacity violations.
+
+The results below are historical measurements from 26 December 2026. Travel was accelerated. The live tests preceded the public demo rollout.
 
 | Workload | Result | Timing |
 |---|---|---|
@@ -86,3 +90,4 @@ The server checks ownership, binds `get_order` to the requested order and valida
 | 22–24 Dec 2026 | OpenAI Codex helped design the queue and wrote backend modules, tests, dashboards and documentation. Verification included HTTP, concurrency and restart tests. |
 | 26 Dec 2026 | Codex reproduced scheduling, recovery and proxy issues, implemented fixes, deployed the API and built the isolated interactive demo. Checks included live HTTPS deliveries, tracking and browser tests. |
 | 26 Dec 2026 | Gemini Neon High independently reviewed the brief, code and UI, and ran edge cases. Codex checked its findings, revised validation, dispatch wakeups and tracking, and added regression tests. |
+| 27 Dec 2026 | Codex profiled writer contention, revised dispatch scheduling, tested commit and rollback notifications, and benchmarked the change. |
